@@ -326,18 +326,59 @@ _remember_detach_windows_impl() {
     lib_dir="${BASH_SOURCE[0]%/*}"
     [ "$lib_dir" = "${BASH_SOURCE[0]}" ] && lib_dir="$(pwd)"
 
-    local vbs pidwrap
+    local vbs ps1 pidwrap
     vbs="$lib_dir/windows-hidden-run.vbs"
+    ps1="$lib_dir/windows-hidden-run.ps1"
     pidwrap="$lib_dir/lib-detach-pidwrap.sh"
-    [ -f "$vbs" ] || return 1
     [ -f "$pidwrap" ] || return 1
-    command -v wscript.exe >/dev/null 2>&1 || return 1
     command -v cygpath >/dev/null 2>&1 || return 1
-    _remember_detach_windows_wsh_disabled && return 1
 
-    local vbs_win
-    vbs_win="$(cygpath -w "$vbs" 2>/dev/null)" || return 1
-    [ -n "$vbs_win" ] || return 1
+    # #1149: which hidden launchers this host can reach. VBScript is the
+    # one #1002 was built on; Windows is phasing it out (every run already
+    # logs a VBScriptDeprecationAlert event, and the VBSCRIPT capability is
+    # off by default from about 2027), so a PowerShell launcher backs it up:
+    # tried when wscript.exe is missing, WSH is disabled, or the VBS launch
+    # fails outright. REMEMBER_DETACH_LAUNCHER picks the order: "vbs" =
+    # VBScript only, "powershell" = PowerShell first then VBScript, anything
+    # else or unset = VBScript first then PowerShell.
+    local launcher="${REMEMBER_DETACH_LAUNCHER:-}"
+    local have_vbs=0 have_ps=0
+    if [ -f "$vbs" ] && command -v wscript.exe >/dev/null 2>&1 \
+        && ! _remember_detach_windows_wsh_disabled; then
+        have_vbs=1
+    fi
+    if [ "$launcher" != "vbs" ] && [ -f "$ps1" ] \
+        && command -v powershell.exe >/dev/null 2>&1; then
+        have_ps=1
+    fi
+
+    # #1146: wscript.exe reads ANY argument starting with two slashes as one
+    # of its own host options (//B, //Nologo ...), rejects an unknown one and
+    # shows a modal "Unknown option" dialog. Under Git Bash a UNC project dir
+    # is spelled //host/share/..., so OUTFILE and PIDFILE can start with two
+    # slashes. cygpath -w turns that into the backslash form, which no host
+    # reads as an option. Only that form is converted: drive-letter and
+    # relative paths keep the exact shape #1002 shipped. A path that cannot
+    # be converted means no hidden route (the caller's nohup line runs).
+    if [ "${outfile#//}" != "$outfile" ]; then
+        outfile="$(cygpath -w "$outfile" 2>/dev/null)" || return 1
+        [ -n "$outfile" ] || return 1
+    fi
+    if [ "${pidfile#//}" != "$pidfile" ]; then
+        pidfile="$(cygpath -w "$pidfile" 2>/dev/null)" || return 1
+        [ -n "$pidfile" ] || return 1
+    fi
+
+    local vbs_win="" ps1_win=""
+    if [ "$have_vbs" = 1 ]; then
+        vbs_win="$(cygpath -w "$vbs" 2>/dev/null)" || have_vbs=0
+        [ -n "$vbs_win" ] || have_vbs=0
+    fi
+    if [ "$have_ps" = 1 ]; then
+        ps1_win="$(cygpath -w "$ps1" 2>/dev/null)" || have_ps=0
+        [ -n "$ps1_win" ] || have_ps=0
+    fi
+    [ "$have_vbs" = 1 ] || [ "$have_ps" = 1 ] || return 1
 
     local bash_path bash_win
     bash_path="$(command -v bash)" || return 1
@@ -428,7 +469,44 @@ _remember_detach_windows_impl() {
     # force a real watchdog kill deterministically, in well under a
     # second, rather than waiting out the production bound.
     local _watchdog_secs="${_REMEMBER_DETACH_WIN_WATCHDOG_SECS:-15}"
-    wscript.exe //B "$vbs_win" "$bash_win" "$pidwrap" "$outfile" "$pidfile" "${real_cmd[@]}" >/dev/null 2>&1 &
+    # #1149: run each reachable launcher under the same bound, in order. A
+    # non-zero exit (launcher could not run at all) moves on to the next
+    # one; rc=137 (this watchdog fired) does NOT -- a killed launcher may
+    # already have started the command, and a second launch would double it.
+    # PowerShell is handed a placeholder for an empty OUTFILE/PIDFILE because
+    # an empty argv entry is not guaranteed to survive its -File parsing;
+    # lib-detach-pidwrap.sh reads the placeholder as "skip", same as empty.
+    local _order="vbs ps" _step _rc=1
+    [ "$launcher" = "powershell" ] && _order="ps vbs"
+    for _step in $_order; do
+        if [ "$_step" = "vbs" ]; then
+            [ "$have_vbs" = 1 ] || continue
+            _remember_detach_windows_bounded "$_watchdog_secs" \
+                wscript.exe //B "$vbs_win" "$bash_win" "$pidwrap" "$outfile" "$pidfile" "${real_cmd[@]}"
+        else
+            [ "$have_ps" = 1 ] || continue
+            local _o="$outfile" _p="$pidfile"
+            [ -n "$_o" ] || _o="@@null@@"
+            [ -n "$_p" ] || _p="@@null@@"
+            _remember_detach_windows_bounded "$_watchdog_secs" \
+                powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1_win" \
+                "$bash_win" "$pidwrap" "$_o" "$_p" "${real_cmd[@]}"
+        fi
+        _rc=$?
+        [ "$_rc" -eq 0 ] && return 0
+        [ "$_rc" -eq 137 ] && return 137
+    done
+    return "$_rc"
+}
+
+# _remember_detach_windows_bounded SECS CMD...: run CMD in the foreground
+# bounded by a bash watchdog (see the long comment above its caller for why
+# a hard bound and why not `timeout`), returning its exit status, or 137 if
+# the watchdog killed it.
+_remember_detach_windows_bounded() {
+    local _watchdog_secs="$1"
+    shift
+    "$@" >/dev/null 2>&1 &
     local wscript_pid=$!
     # The watchdog's own stdout/stderr must be redirected away from
     # whatever this function's own caller inherited (a pipe, in the test
