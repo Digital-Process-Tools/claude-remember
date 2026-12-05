@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ============================================================================
 # lib-env-cache.sh — replay a completed path resolution instead of redoing it
 # ============================================================================

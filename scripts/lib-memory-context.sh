@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ============================================================================
 # lib-memory-context.sh — render the injected MEMORY section, and cache it
 # across SessionStart runs (#668, part of #660)

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # lib-detach.sh - shared "launch detached, no visible console" helpers (#1002)
 #
 # On Windows 11 with Windows Terminal as the default terminal, a plain

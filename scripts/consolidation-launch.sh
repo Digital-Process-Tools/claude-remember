@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # consolidation-launch.sh -- Windows hidden-launch wrapper for the
 # SessionStart consolidation trigger (#1006).
 #
