@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ============================================================================
 # log.sh — Shared logging and utility functions for memory pipeline scripts
 # ============================================================================
@@ -1882,8 +1882,12 @@ dispatch() {
             _dispatch_report_failure "$event" "${hook##*/}" "$_rc" "$_said"
         fi
     done
-    [ -z "$_err_file" ] || rm -f "$_err_file" "$_out_file" 2>/dev/null
-    [ -z "$_to_file" ] || rm -f "$_to_file" 2>/dev/null
+    # #1147: one `rm -f` for all three scratch files rather than two calls.
+    # An empty name is simply not passed, as the two guards above did.
+    local _rm_args=()
+    [ -z "$_err_file" ] || _rm_args+=("$_err_file" "$_out_file")
+    [ -z "$_to_file" ] || _rm_args+=("$_to_file")
+    [ "${#_rm_args[@]}" -eq 0 ] || rm -f "${_rm_args[@]}" 2>/dev/null
     return 0
 }
 

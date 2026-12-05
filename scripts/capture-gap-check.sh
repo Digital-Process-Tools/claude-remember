@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # capture-gap-check.sh -- deferred post-SessionStart bookkeeping, missed-
 # session recovery and capture-gap detection, extracted from
 # session-start-hook.sh (#1067).

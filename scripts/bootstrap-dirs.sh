@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ============================================================================
 # bootstrap-dirs.sh — Single source of truth for .remember/ directory layout
 # ============================================================================

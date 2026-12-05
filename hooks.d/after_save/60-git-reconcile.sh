@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ============================================================================
 # 60-git-reconcile.sh — optional two-way reconcile for a memory store written
 # from two machines (#903)
