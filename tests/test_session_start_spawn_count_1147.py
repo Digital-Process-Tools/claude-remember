@@ -1,6 +1,6 @@
 """#1147: measurable SessionStart fork reduction, counted by execution.
 
-Baseline (macOS, bash 3.2, warm run, tests.spawn_counting.COUNTED shims) before
+Baseline (one dev machine, macOS bash 3.2, warm run, COUNTED shims) before
 this change: 30 spawns -- 9 rm, 3 mktemp, 4 mv, 2 tr, 2 sed, 4 stat ...
 Removed here: the no-op `rm -f` of save-session.pid, the session-store
 `mktemp`, and one of the dispatcher's two scratch-file `rm -f` calls.
@@ -25,9 +25,6 @@ pytestmark = pytest.mark.skipif(
     reason="Git/bin/bash.exe prepends /usr/bin ahead of the shim dir, so "
     "coreutils spawns are not observable on Windows (#679)",
 )
-
-# Measured baseline 29 non-sleep spawns; this change brings the fixture to 26.
-WARM_BUDGET = 27
 
 
 def test_warm_start_does_not_rm_a_missing_pid_file_1147(tmp_path):
@@ -61,9 +58,12 @@ def test_session_store_pointer_written_without_mktemp_1147(tmp_path):
     assert any(s.startswith("mktemp") for s in warm), warm
 
 
-def test_warm_spawn_total_within_budget_1147(tmp_path):
+def test_dispatcher_scratch_files_removed_in_one_rm_1147(tmp_path):
+    """The dispatcher's stderr/stdout/timeout scratch files go in one `rm -f`.
+    Asserted on the specific spawn, not an absolute total: a CI runner's total
+    differs from a dev machine's (extra stat/cp/jq spawns), as in #1143."""
     warm = base._warm_spawns(tmp_path)
-    assert warm, "positive control: no spawns recorded at all"
-    # `sleep` is the dispatch watchdog's timing-dependent poll, not a fixed cost.
-    counted = [s for s in warm if not s.startswith("sleep")]
-    assert len(counted) <= WARM_BUDGET, f"{len(counted)} > {WARM_BUDGET}: {counted}"
+    naming = [s for s in warm if s.startswith("rm") and "dispatch-stderr" in s]
+    assert naming, f"positive control: no dispatcher scratch rm seen: {warm}"
+    assert len(naming) == 1, naming
+    assert "dispatch-stdout" in naming[0] and "dispatch-timeout" in naming[0], naming[0]
