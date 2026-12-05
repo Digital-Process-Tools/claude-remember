@@ -11,8 +11,8 @@
 # convention (the same one windows-hidden-run.vbs QuoteArg implements) is
 # this script's one job.
 #
-# STATUS: REASONED, not OBSERVED -- no Windows host in this project's hands
-# has confirmed that no console flashes on this route.
+# STATUS: REASONED, not OBSERVED -- nobody with a Windows machine has yet
+# confirmed that no console flashes on this route.
 function Quote-Arg([string]$arg) {
     $needQuote = ($arg.Length -eq 0) -or $arg.Contains(' ') -or $arg.Contains("`t")
     $sb = New-Object System.Text.StringBuilder
