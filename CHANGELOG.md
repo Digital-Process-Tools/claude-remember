@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-05 — Windows background saves get quieter, and saved notes follow your language
+
+### Changed
+
+- Changed #1147: three fewer process spawns on a warm SessionStart (29 to 26 in the spawn-counting harness): no `rm` of an absent `save-session.pid`, no `mktemp` for the session-store pointer, and one `rm` instead of two for the dispatcher scratch files. The remaining items from the report are left as they are for now (see the pull request).
+
+- Changed: the Windows hidden background launch no longer depends on VBScript alone. A PowerShell launcher (`scripts/windows-hidden-run.ps1`) now backs up `windows-hidden-run.vbs` when `wscript.exe` is missing, Windows Script Host is disabled, or the VBScript launch fails, and `REMEMBER_DETACH_LAUNCHER=powershell` makes it the first choice to stop the `VBScriptDeprecationAlert` (Event 4096) log entries (#1149).
+
+### Fixed
+
+- save-session prompt (#1145): dropped the "e.g. Chinese conversation -> Chinese entry" example that flipped English sessions to Chinese, and told the model the previous entry is not a language signal. The entry now follows the language the human writes in (English by default), never the previous entry or quoted tool/web output.
+
+- Fixed: on Windows, a project directory on a UNC path (for example a repo on a `wsl.localhost` share) made every background save show a Windows Script Host "Unknown option" dialog, because the log/pid path started with `//` and WSH read it as a host option; `_remember_detach_windows` now converts such a path with `cygpath -w` first (#1146).
+
+- Fixed #1148: shipped scripts now start with `#!/usr/bin/env bash` instead of `#!/bin/bash`, so the after-tool save, the SessionStart consolidation and the `hooks.d` git hooks (all started directly, so the kernel reads the shebang) run on systems with no `/bin/bash`, such as NixOS.
+
 ## [0.46.0] - 2026-11-28 — Pick which memory files load at start, and the save-lock change is rolled back
 
 ### Added
@@ -5080,7 +5096,8 @@ Fixes [#9](https://github.com/Digital-Process-Tools/claude-remember/issues/9), a
 
 ## [0.1.0] — Initial release
 
-[Unreleased]: https://github.com/Digital-Process-Tools/claude-remember/compare/v0.46.0...HEAD
+[Unreleased]: https://github.com/Digital-Process-Tools/claude-remember/compare/v0.47.0...HEAD
+[0.47.0]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.47.0
 [0.46.0]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.46.0
 [0.45.1]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.45.1
 [0.45.0]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.45.0
