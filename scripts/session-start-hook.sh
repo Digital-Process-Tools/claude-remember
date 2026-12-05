@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 __remember_src_resolve_paths() {
 :
 
@@ -1448,8 +1448,10 @@ dispatch() {
             _dispatch_report_failure "$event" "${hook##*/}" "$_rc" "$_said"
         fi
     done
-    [ -z "$_err_file" ] || rm -f "$_err_file" "$_out_file" 2>/dev/null
-    [ -z "$_to_file" ] || rm -f "$_to_file" 2>/dev/null
+    local _rm_args=()
+    [ -z "$_err_file" ] || _rm_args+=("$_err_file" "$_out_file")
+    [ -z "$_to_file" ] || _rm_args+=("$_to_file")
+    [ "${#_rm_args[@]}" -eq 0 ] || rm -f "${_rm_args[@]}" 2>/dev/null
     return 0
 }
 
@@ -2603,7 +2605,9 @@ else
 fi
 unset _remember_defer_dispatch
 
-rm -f "$REMEMBER_DIR/tmp/save-session.pid"
+if [ -e "$REMEMBER_DIR/tmp/save-session.pid" ] || [ -h "$REMEMBER_DIR/tmp/save-session.pid" ]; then
+    rm -f "$REMEMBER_DIR/tmp/save-session.pid"
+fi
 
 
 PROJECT_PATH_SLUG="$(session_dir_slug "$PROJECT")"
@@ -2671,7 +2675,10 @@ if [ -n "$CURRENT_SESSION_ID" ]; then
     _REMEMBER_SESSION_STORE_WRITTEN=0
     [ "${REMEMBER_DIR_UNSAFE:-0}" = 1 ] || [ -d "$_REMEMBER_SESSION_STORE_DIR" ] || mkdir -p "$_REMEMBER_SESSION_STORE_DIR" 2>/dev/null
     if [ "${REMEMBER_DIR_UNSAFE:-0}" != 1 ] && [ -d "$_REMEMBER_SESSION_STORE_DIR" ]; then
-        _REMEMBER_SESSION_STORE_TMP=$(mktemp "$_REMEMBER_SESSION_STORE_DIR/.tmp-XXXXXX" 2>/dev/null) || _REMEMBER_SESSION_STORE_TMP=""
+        _REMEMBER_SESSION_STORE_TMP="$_REMEMBER_SESSION_STORE_DIR/.tmp-$$"
+        if [ -h "$_REMEMBER_SESSION_STORE_TMP" ]; then
+            rm -f "$_REMEMBER_SESSION_STORE_TMP" 2>/dev/null
+        fi
         if [ -n "$_REMEMBER_SESSION_STORE_TMP" ]; then
             if printf '%s\n' "$REMEMBER_DIR" > "$_REMEMBER_SESSION_STORE_TMP" 2>/dev/null \
                 && mv -f "$_REMEMBER_SESSION_STORE_TMP" "$_REMEMBER_SESSION_STORE_DIR/$CURRENT_SESSION_ID" 2>/dev/null; then

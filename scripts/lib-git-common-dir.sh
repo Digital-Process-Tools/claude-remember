@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 _remember_git_rev_parse() {
     local _d="$1"

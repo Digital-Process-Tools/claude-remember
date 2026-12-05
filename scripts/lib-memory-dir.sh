@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 [ -n "${_LIB_MEMORY_DIR_LOADED:-}" ] && return 0
 _LIB_MEMORY_DIR_LOADED=1

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -u
 _lib_dir="${BASH_SOURCE[0]%/*}"
 [ "$_lib_dir" = "${BASH_SOURCE[0]}" ] && _lib_dir="$(pwd)"

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 [ -n "${_REMEMBER_LIB_STDIN_LOADED:-}" ] && return 0
 _REMEMBER_LIB_STDIN_LOADED=1

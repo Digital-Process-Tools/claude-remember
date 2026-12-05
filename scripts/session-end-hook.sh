@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 __remember_src_lib_stdin() {
 :
 

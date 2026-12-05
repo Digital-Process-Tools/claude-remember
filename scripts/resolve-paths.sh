@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 if [ -n "${REMEMBER_NESTED_SUMMARIZER:-}" ]; then
     if [ "${REMEMBER_PATHS_SOFT_FAIL:-0}" = "1" ]; then

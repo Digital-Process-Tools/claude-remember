@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 __remember_src_lib_stdin() {
 :
 
@@ -1066,8 +1066,10 @@ dispatch() {
             _dispatch_report_failure "$event" "${hook##*/}" "$_rc" "$_said"
         fi
     done
-    [ -z "$_err_file" ] || rm -f "$_err_file" "$_out_file" 2>/dev/null
-    [ -z "$_to_file" ] || rm -f "$_to_file" 2>/dev/null
+    local _rm_args=()
+    [ -z "$_err_file" ] || _rm_args+=("$_err_file" "$_out_file")
+    [ -z "$_to_file" ] || _rm_args+=("$_to_file")
+    [ "${#_rm_args[@]}" -eq 0 ] || rm -f "${_rm_args[@]}" 2>/dev/null
     return 0
 }
 
@@ -1847,18 +1849,43 @@ _remember_detach_windows_impl() {
     lib_dir="${BASH_SOURCE[0]%/*}"
     [ "$lib_dir" = "${BASH_SOURCE[0]}" ] && lib_dir="$(pwd)"
 
-    local vbs pidwrap
+    local vbs ps1 pidwrap
     vbs="$lib_dir/windows-hidden-run.vbs"
+    ps1="$lib_dir/windows-hidden-run.ps1"
     pidwrap="$lib_dir/lib-detach-pidwrap.sh"
-    [ -f "$vbs" ] || return 1
     [ -f "$pidwrap" ] || return 1
-    command -v wscript.exe >/dev/null 2>&1 || return 1
     command -v cygpath >/dev/null 2>&1 || return 1
-    _remember_detach_windows_wsh_disabled && return 1
 
-    local vbs_win
-    vbs_win="$(cygpath -w "$vbs" 2>/dev/null)" || return 1
-    [ -n "$vbs_win" ] || return 1
+    local launcher="${REMEMBER_DETACH_LAUNCHER:-}"
+    local have_vbs=0 have_ps=0
+    if [ -f "$vbs" ] && command -v wscript.exe >/dev/null 2>&1 \
+        && ! _remember_detach_windows_wsh_disabled; then
+        have_vbs=1
+    fi
+    if [ "$launcher" != "vbs" ] && [ -f "$ps1" ] \
+        && command -v powershell.exe >/dev/null 2>&1; then
+        have_ps=1
+    fi
+
+    if [ "${outfile#//}" != "$outfile" ]; then
+        outfile="$(cygpath -w "$outfile" 2>/dev/null)" || return 1
+        [ -n "$outfile" ] || return 1
+    fi
+    if [ "${pidfile#//}" != "$pidfile" ]; then
+        pidfile="$(cygpath -w "$pidfile" 2>/dev/null)" || return 1
+        [ -n "$pidfile" ] || return 1
+    fi
+
+    local vbs_win="" ps1_win=""
+    if [ "$have_vbs" = 1 ]; then
+        vbs_win="$(cygpath -w "$vbs" 2>/dev/null)" || have_vbs=0
+        [ -n "$vbs_win" ] || have_vbs=0
+    fi
+    if [ "$have_ps" = 1 ]; then
+        ps1_win="$(cygpath -w "$ps1" 2>/dev/null)" || have_ps=0
+        [ -n "$ps1_win" ] || have_ps=0
+    fi
+    [ "$have_vbs" = 1 ] || [ "$have_ps" = 1 ] || return 1
 
     local bash_path bash_win
     bash_path="$(command -v bash)" || return 1
@@ -1871,7 +1898,33 @@ _remember_detach_windows_impl() {
     fi
 
     local _watchdog_secs="${_REMEMBER_DETACH_WIN_WATCHDOG_SECS:-15}"
-    wscript.exe //B "$vbs_win" "$bash_win" "$pidwrap" "$outfile" "$pidfile" "${real_cmd[@]}" >/dev/null 2>&1 &
+    local _order="vbs ps" _step _rc=1
+    [ "$launcher" = "powershell" ] && _order="ps vbs"
+    for _step in $_order; do
+        if [ "$_step" = "vbs" ]; then
+            [ "$have_vbs" = 1 ] || continue
+            _remember_detach_windows_bounded "$_watchdog_secs" \
+                wscript.exe //B "$vbs_win" "$bash_win" "$pidwrap" "$outfile" "$pidfile" "${real_cmd[@]}"
+        else
+            [ "$have_ps" = 1 ] || continue
+            local _o="$outfile" _p="$pidfile"
+            [ -n "$_o" ] || _o="@@null@@"
+            [ -n "$_p" ] || _p="@@null@@"
+            _remember_detach_windows_bounded "$_watchdog_secs" \
+                powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1_win" \
+                "$bash_win" "$pidwrap" "$_o" "$_p" "${real_cmd[@]}"
+        fi
+        _rc=$?
+        [ "$_rc" -eq 0 ] && return 0
+        [ "$_rc" -eq 137 ] && return 137
+    done
+    return "$_rc"
+}
+
+_remember_detach_windows_bounded() {
+    local _watchdog_secs="$1"
+    shift
+    "$@" >/dev/null 2>&1 &
     local wscript_pid=$!
     ( sleep "$_watchdog_secs"; kill -9 "$wscript_pid" 2>/dev/null ) >/dev/null 2>&1 &
     local watchdog_pid=$!

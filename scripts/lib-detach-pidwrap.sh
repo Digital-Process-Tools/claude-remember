@@ -2,6 +2,7 @@
 _remember_pidwrap_is_null() {
     [ -z "$1" ] && return 0
     [ "$1" = "/dev/null" ] && return 0
+    [ "$1" = "@@null@@" ] && return 0
     [ "${OS:-}" = "Windows_NT" ] || return 1
     [ "$1" = "nul" ] || [ "$1" = "NUL" ]
 }
