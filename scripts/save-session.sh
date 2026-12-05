@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ============================================================================
 # save-session.sh — Extract and summarize a Claude Code session into daily memory
 # ============================================================================

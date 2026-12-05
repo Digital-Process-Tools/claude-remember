@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ============================================================================
 # session-start-hook.sh — SessionStart hook for the Remember plugin
 # ============================================================================
@@ -609,7 +609,12 @@ fi
 unset _remember_defer_dispatch
 
 # ── Cleanup + health check ─────────────────────────────────────────────────
-rm -f "$REMEMBER_DIR/tmp/save-session.pid"
+# #1147: the pid file is almost always already gone on a warm start, and a
+# `rm -f` of nothing is still a fork. Test first (-h too, so a dangling
+# symlink is still removed, as `rm -f` always did).
+if [ -e "$REMEMBER_DIR/tmp/save-session.pid" ] || [ -h "$REMEMBER_DIR/tmp/save-session.pid" ]; then
+    rm -f "$REMEMBER_DIR/tmp/save-session.pid"
+fi
 
 
 # ── Which session was the PREVIOUS one? (#270) ────────────────────────────
@@ -862,7 +867,15 @@ if [ -n "$CURRENT_SESSION_ID" ]; then
     # REMEMBER_DIR, and never publish an unsafe REMEMBER_DIR into it either.
     [ "${REMEMBER_DIR_UNSAFE:-0}" = 1 ] || [ -d "$_REMEMBER_SESSION_STORE_DIR" ] || mkdir -p "$_REMEMBER_SESSION_STORE_DIR" 2>/dev/null
     if [ "${REMEMBER_DIR_UNSAFE:-0}" != 1 ] && [ -d "$_REMEMBER_SESSION_STORE_DIR" ]; then
-        _REMEMBER_SESSION_STORE_TMP=$(mktemp "$_REMEMBER_SESSION_STORE_DIR/.tmp-XXXXXX" 2>/dev/null) || _REMEMBER_SESSION_STORE_TMP=""
+        # #1147: a $$-suffixed name instead of `mktemp` (one fork fewer). The
+        # directory is under $HOME/.remember, owned by this user, so the
+        # predictable-name hazard `mktemp` closes needs an attacker who is
+        # already this user; a pre-planted symlink at the name is still refused
+        # (the redirect below would follow it) by clearing it first.
+        _REMEMBER_SESSION_STORE_TMP="$_REMEMBER_SESSION_STORE_DIR/.tmp-$$"
+        if [ -h "$_REMEMBER_SESSION_STORE_TMP" ]; then
+            rm -f "$_REMEMBER_SESSION_STORE_TMP" 2>/dev/null
+        fi
         if [ -n "$_REMEMBER_SESSION_STORE_TMP" ]; then
             if printf '%s\n' "$REMEMBER_DIR" > "$_REMEMBER_SESSION_STORE_TMP" 2>/dev/null \
                 && mv -f "$_REMEMBER_SESSION_STORE_TMP" "$_REMEMBER_SESSION_STORE_DIR/$CURRENT_SESSION_ID" 2>/dev/null; then
