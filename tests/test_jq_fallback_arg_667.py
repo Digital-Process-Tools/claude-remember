@@ -112,6 +112,33 @@ def _path_without_jq(path_value: str) -> str:
     return os.pathsep.join(kept)
 
 
+def _which_on(path_value: str, name: str) -> str | None:
+    for entry in path_value.split(os.pathsep):
+        cand = Path(entry) / name if entry else None
+        if cand is not None and cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return None
+
+
+def _with_bash_on_path(shims: Path, path_value: str) -> bool:
+    """#1152 follow-up to #1148: shipped scripts start with
+    `#!/usr/bin/env bash`, so a child the hook execs directly (the stub
+    save-session.sh here) resolves `bash` through PATH. `_path_without_jq`
+    drops every directory holding a jq, and on Linux /usr/bin (and /bin, a
+    symlink to it) holds jq AND bash, so the jq-absent PATH lost bash and
+    `env bash` failed with rc 127. A real jq-less host still has bash; only
+    jq is meant to be missing. Writes a `bash` wrapper into `shims` when the
+    PATH cannot resolve one; returns True iff it had to."""
+    if _which_on(path_value, "bash") is not None:
+        return False
+    lines = ["#!/bin/sh", 'exec "' + Path(BASH).as_posix() + '" "$@"', ""]
+    wrapper = shims / "bash"
+    with open(wrapper, "w", encoding="utf-8", newline="") as _f:
+        _f.write(chr(10).join(lines))
+    wrapper.chmod(0o755)
+    return True
+
+
 def _plugin_root_with_stub_save(tmp_path: Path, record: Path) -> Path:
     """A plugin root identical to the real one except that save-session.sh
     records its argv instead of saving -- lifted from #270's own
@@ -237,6 +264,7 @@ def _run(tmp_path: Path, *, prev_saved: bool, jq_present: bool, last_save_body: 
             jq_shim.unlink()
     base_path = os.environ["PATH"] if jq_present else _path_without_jq(os.environ["PATH"])
     base_path = f"{shims}{os.pathsep}{base_path}"
+    _with_bash_on_path(shims, base_path)
 
     env = {
         **os.environ,
@@ -257,6 +285,28 @@ def _run(tmp_path: Path, *, prev_saved: bool, jq_present: bool, last_save_body: 
         check=False,
     )
     return result, remember, record
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX exec bits on a synthetic dir")
+def test_jq_absent_path_still_resolves_bash_1152(tmp_path):
+    """On Linux /usr/bin holds both jq and bash, so stripping jq's directory
+    strips bash and every `#!/usr/bin/env bash` child dies with rc 127. Model
+    that layout with a synthetic directory, then prove the helper restores
+    bash (and that without it the PATH really has none -- the control)."""
+    both = tmp_path / "usrbin"
+    both.mkdir()
+    for name in ("jq", "bash"):
+        (both / name).write_text("#!/bin/sh" + chr(10))
+        (both / name).chmod(0o755)
+    stripped = _path_without_jq(str(both))
+    assert _which_on(stripped, "bash") is None, "control: the strip must drop bash"
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    assert _with_bash_on_path(shims, stripped) is True
+    assert _which_on(str(shims) + os.pathsep + stripped, "bash") is not None
+    assert _which_on(str(shims) + os.pathsep + stripped, "jq") is None
+    # And a PATH that already has bash is left alone.
+    assert _with_bash_on_path(shims, str(both)) is False
 
 
 def _await_record(record: Path, timeout: float = 10.0) -> str:
