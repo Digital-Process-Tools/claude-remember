@@ -31,6 +31,9 @@
 _remember_pidwrap_is_null() {
     [ -z "$1" ] && return 0
     [ "$1" = "/dev/null" ] && return 0
+    # #1149: the PowerShell launcher cannot rely on an empty argv entry
+    # surviving, so lib-detach.sh hands it this placeholder instead.
+    [ "$1" = "@@null@@" ] && return 0
     [ "${OS:-}" = "Windows_NT" ] || return 1
     [ "$1" = "nul" ] || [ "$1" = "NUL" ]
 }

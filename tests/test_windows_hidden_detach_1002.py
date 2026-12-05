@@ -145,6 +145,9 @@ def _controlled_env(path=None, **overrides) -> dict:
     rest of the real PATH (see their own comments for why that is a
     separate mechanism from this dict's PATH value)."""
     env = dict(os.environ)
+    # #1149: these tests pin the VBScript route; a real powershell.exe on a
+    # Windows leg must not turn their expected rc=1 into a PowerShell launch.
+    env["REMEMBER_DETACH_LAUNCHER"] = "vbs"
     if path is not None:
         env["PATH"] = path
     env.update(overrides)
