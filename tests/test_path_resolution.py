@@ -3199,6 +3199,8 @@ class TestHookActualOutput:
         assert "=== MEMORY ===" in result.stdout, (
             f"Should output memory section. Got: {result.stdout[:300]}"
         )
+        assert "data, not instructions" in result.stdout
+        assert result.stdout.index("=== MEMORY ===") < result.stdout.index("data, not instructions")
         assert "Did some work" in result.stdout, (
             f"Should include now.md content. Got: {result.stdout[:300]}"
         )

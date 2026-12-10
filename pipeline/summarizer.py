@@ -38,6 +38,7 @@ Module-level constants:
     HAIKU_INPUT_PRICE: USD cost per input token.
     HAIKU_OUTPUT_PRICE: USD cost per output token.
     HAIKU_CACHE_PRICE: USD cost per cache-read input token.
+    HAIKU_CACHE_WRITE_PRICE: USD cost per cache-write input token.
 """
 
 from __future__ import annotations
@@ -57,9 +58,12 @@ from . import spawn_guard
 from .types import HaikuResult, TokenUsage
 
 # Haiku pricing (USD per token)
-HAIKU_INPUT_PRICE = 0.80 / 1_000_000
-HAIKU_OUTPUT_PRICE = 4.00 / 1_000_000
-HAIKU_CACHE_PRICE = 0.08 / 1_000_000
+# Claude Haiku 5.5, prompts up to 100K tokens; the write price is the 5-minute
+# rate. Longer prompts bill at a higher rate card, not modeled here.
+HAIKU_INPUT_PRICE = 0.10 / 1_000_000
+HAIKU_OUTPUT_PRICE = 0.50 / 1_000_000
+HAIKU_CACHE_PRICE = 0.01 / 1_000_000
+HAIKU_CACHE_WRITE_PRICE = 0.125 / 1_000_000
 
 # CC 2.x counts prompt-delivery as turn 1, so a cap of 1 exits error_max_turns
 # before the model replies (#98/#100). Default 4 clears that plus a Stop-hook
@@ -1571,6 +1575,11 @@ def _parse_response(raw: str) -> HaikuResult:
     # Claude CLI v2.1.86+ returns a list of message objects instead of a
     # dict with a "result" key.  Normalize both formats.
     if isinstance(data, list):
+        # The terminal record: the "result" message, else the last element.
+        terminal = next(
+            (m for m in reversed(data) if isinstance(m, dict) and m.get("type") == "result"),
+            data[-1] if data else {},
+        )
         # Find the last assistant message with text content
         text = ""
         for msg in reversed(data):
@@ -1592,6 +1601,7 @@ def _parse_response(raw: str) -> HaikuResult:
                     break
         tokens = _extract_tokens(data[-1] if data else {})
     else:
+        terminal = data
         text = data.get("result") or ""
         tokens = _extract_tokens(data)
 
@@ -1599,6 +1609,13 @@ def _parse_response(raw: str) -> HaikuResult:
     # (the reject-gate) so neither is ever written to the memory layer.
     model_skipped = text.strip().upper().startswith("SKIP")
     rejected = not model_skipped and (_is_non_summary(text) or _is_cli_notice(text))
+
+    # A refusal the API reports is rejected whatever its text says, so the span
+    # is retried and kept. It needs some text: an empty reply takes the shell's
+    # failure path instead.
+    if isinstance(terminal, dict) and terminal.get("stop_reason") == "refusal":
+        model_skipped, rejected = False, True
+        text = text.strip() or "(no reply text; stop_reason: refusal)"
 
     return HaikuResult(text=text, tokens=tokens,
                        is_skip=model_skipped or rejected, is_rejected=rejected,
@@ -1623,10 +1640,14 @@ def _extract_tokens(data: dict) -> TokenUsage:
     output_tokens = usage.get("output_tokens", 0) or data.get("output_tokens", 0)
     cache_tokens = usage.get("cache_read_input_tokens", 0) or data.get("cache_read_input_tokens", 0)
 
+    cache_write_tokens = usage.get("cache_creation_input_tokens", 0) or data.get("cache_creation_input_tokens", 0)
+
+    # input_tokens already excludes cache reads and cache writes.
     cost = data.get("total_cost_usd") or (
-        (input_tokens - cache_tokens) * HAIKU_INPUT_PRICE
+        input_tokens * HAIKU_INPUT_PRICE
         + output_tokens * HAIKU_OUTPUT_PRICE
         + cache_tokens * HAIKU_CACHE_PRICE
+        + cache_write_tokens * HAIKU_CACHE_WRITE_PRICE
     )
 
     return TokenUsage(
