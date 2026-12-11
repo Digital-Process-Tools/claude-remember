@@ -55,6 +55,42 @@ def test_parse_response_skip():
     assert "duplicate" in result.text
 
 
+def test_parse_response_end_turn_is_not_a_refusal():
+    raw = json.dumps({"result": "## 10:30 | did stuff", "stop_reason": "end_turn",
+                      "input_tokens": 1, "output_tokens": 1})
+    assert _parse_response(raw).text == "## 10:30 | did stuff"
+
+
+def test_parse_response_refusal_is_rejected():
+    """stop_reason "refusal" is rejected (retried and kept), never a plain SKIP,
+    even when the text would otherwise read as one."""
+    raw = json.dumps({"result": "SKIP", "stop_reason": "refusal",
+                      "input_tokens": 10, "output_tokens": 3})
+    result = _parse_response(raw)
+    assert result.is_rejected and result.is_skip
+
+
+def test_parse_response_refusal_list_result_record_is_rejected():
+    raw = json.dumps([
+        {"type": "assistant", "content": "Here is a summary of the session"},
+        {"type": "result", "result": "## 10:30 | did stuff", "stop_reason": "refusal",
+         "usage": {"input_tokens": 10, "output_tokens": 3}},
+    ])
+    result = _parse_response(raw)
+    assert result.is_rejected and result.is_skip
+
+
+def test_parse_response_refusal_with_no_text_keeps_a_note():
+    """Empty text would take the shell's "empty response" path, which drops the
+    span without keeping it, so a refusal always carries some text."""
+    raw = json.dumps([
+        {"type": "assistant", "content": "", "stop_reason": "refusal"},
+    ])
+    result = _parse_response(raw)
+    assert result.is_rejected
+    assert "stop_reason: refusal" in result.text
+
+
 def test_parse_response_invalid_json():
     try:
         _parse_response("not json at all")
@@ -73,8 +109,8 @@ def test_extract_tokens_cost():
     assert t.input == 1000
     assert t.output == 200
     assert t.cache == 400
-    # cost = (1000-400)*0.80/1M + 200*4.00/1M + 400*0.08/1M
-    expected = 600 * 0.80e-6 + 200 * 4.00e-6 + 400 * 0.08e-6
+    # cost = 1000*0.10/1M + 200*0.50/1M + 400*0.01/1M (input_tokens excludes cache reads)
+    expected = 1000 * 0.10e-6 + 200 * 0.50e-6 + 400 * 0.01e-6
     assert abs(t.cost_usd - expected) < 1e-10
 
 
@@ -82,8 +118,27 @@ def test_extract_tokens_no_cache():
     data = {"input_tokens": 1000, "output_tokens": 200}
     t = _extract_tokens(data)
     assert t.cache == 0
-    expected = 1000 * 0.80e-6 + 200 * 4.00e-6
+    expected = 1000 * 0.10e-6 + 200 * 0.50e-6
     assert abs(t.cost_usd - expected) < 1e-10
+
+
+def test_extract_tokens_cache_write_nested_and_flat():
+    """Cache writes (cache_creation_input_tokens) bill at the write rate,
+    whether the count sits under usage (nested) or at the top level (flat)."""
+    nested = _extract_tokens({
+        "usage": {"input_tokens": 10, "output_tokens": 5,
+                  "cache_creation_input_tokens": 2000},
+    })
+    flat = _extract_tokens({
+        "input_tokens": 10, "output_tokens": 5,
+        "cache_creation_input_tokens": 2000,
+    })
+    expected = 10 * 0.10e-6 + 5 * 0.50e-6 + 2000 * 0.125e-6
+    for t in (nested, flat):
+        assert t.input == 10
+        assert t.output == 5
+        assert t.cache == 0
+        assert abs(t.cost_usd - expected) < 1e-10
 
 
 def test_extract_tokens_nested_usage():
