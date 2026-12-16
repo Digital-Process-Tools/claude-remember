@@ -26,6 +26,9 @@ _REMEMBER_LIB_SLUG_LOADED=1
 # runner; lib-memory-dir.sh and log.sh, which both source this file, share
 # it (#898). Unset PYTHON means python3; an unrecognised one, a silent 127.
 _remember_slug_run_python() {
+    # This runner also works without detect-tools.sh; keep the plugin immutable.
+    local PYTHONDONTWRITEBYTECODE=1
+    export PYTHONDONTWRITEBYTECODE
     if [ "${PYTHON:-python3}" = python3 ]; then
         python3 "$@"
     elif [ "${PYTHON:-python3}" = python ]; then
