@@ -12,6 +12,15 @@ codex plugin install remember
 
 The Codex-side manifest is a *second* file, `hooks/hooks.codex.json`, rather than a shared one -- Codex's default convention would otherwise point at the exact same `hooks/hooks.json` path Claude Code's manifest already uses by its own default, and the two hosts' hook shapes are close but not identical (Codex hooks support fields, like `matcher` and `timeout`, that this repo's Claude-side manifest does not use).
 
+Remember's Python helpers disable bytecode writes for their own processes and
+children. This keeps runtime `__pycache__` files out of the installed plugin tree.
+The calling shell's Python settings are unchanged. Bytecode creation and hook
+trust are separate concerns: a live Codex check found that creating `.pyc` files
+did not change its hook content hashes. If an installation shows modified hooks,
+review the installation and approve it through Codex's hook controls. Disabling
+bytecode writes does not restore an earlier trust decision or remove existing
+cache files.
+
 **Observed against `codex-cli 0.150.1` (macOS arm64), not only reasoned from the docs.** Marketplace discovery and `codex plugin install remember` both work as documented; `SessionStart`, `UserPromptSubmit` and `SessionEnd` all fire; `.remember/` is created in the Codex working directory; [#407](https://github.com/Digital-Process-Tools/claude-remember/issues/407)'s session-id-over-basename keying and [#411](https://github.com/Digital-Process-Tools/claude-remember/issues/411)'s stdin-`cwd` fallback for `session-start-hook.sh`/`session-end-hook.sh` both hold up against a real Codex transcript and a real Codex `cwd` payload. `tests/test_codex_manifest_410.py` still only checks the manifests themselves; the live-install claims above are a separate, later observation, not that test suite.
 
 **Extraction itself did not work until [#443](https://github.com/Digital-Process-Tools/claude-remember/issues/443).** Codex writes a different transcript envelope than Claude Code -- every line is `{"timestamp", "ordinal", "type", "payload"}`, with the role and text one level inside `payload` -- and `pipeline/extract.py` originally only recognised Claude Code's shape, so a real Codex session with a real human prompt and a real reply extracted `0 exchanges` and saved nothing, with every outward signal (hooks firing, `.remember/` present) suggesting it had worked. `pipeline/host.py` now sniffs a transcript's envelope from its own first line and reads either shape; an envelope matching neither is reported as `"unrecognised"` rather than silently counted as an empty session. A trimmed, sanitised capture of the reproducing session lives at `tests/fixtures/codex-rollout.jsonl`.
