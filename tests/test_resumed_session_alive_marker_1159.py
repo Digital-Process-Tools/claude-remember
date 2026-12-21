@@ -25,6 +25,7 @@ on win32 like its siblings (docs/windows-skip-triage.md carries its row).
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -122,11 +123,15 @@ def test_a_session_whose_hooks_never_ran_gets_no_marker(tmp_path):
     env = _env(tmp_path, home, project)
     _prime(env)
 
-    _run(env, stdin=_stdin(RESUMED_B, session_dir / (ORIG_A + ".jsonl")))
+    result = _run(env, stdin=_stdin(RESUMED_B, session_dir / (ORIG_A + ".jsonl")))
     _reap(remember)
 
+    assert result.returncode == 0, repr(result.stderr[:400])
     names = _names(remember, "capture-alive-transcript.d")
     assert ORIG_A in names  # control: the run did write markers
+    # Documentation of intent, not a guard: the hook only ever names the
+    # transcript it was handed, so this line cannot fail by itself. The guard
+    # is the end-to-end control below (a silent transcript still gets the notice).
     assert SILENT_C not in names, repr(names)
 
 
@@ -142,9 +147,11 @@ def test_the_primary_marker_survives_an_unmakeable_transcript_folder(tmp_path):
     transcript = next(
         (home / ".claude" / "projects").glob("*/" + ORIG_A + ".jsonl"))
 
-    _run(env, stdin=_stdin(RESUMED_B, transcript))
+    result = _run(env, stdin=_stdin(RESUMED_B, transcript))
     _reap(remember)
 
+    assert result.returncode == 0, repr(result.stderr[:400])
+    assert (remember / "tmp" / "capture-alive-transcript.d").is_file()
     assert _names(remember, "capture-alive.d") == [RESUMED_B]
 
 
@@ -227,9 +234,10 @@ def test_both_markers_still_force_save_and_stay_quiet(tmp_path):
 
 
 def test_control_a_silent_transcript_still_gets_the_notice(tmp_path):
-    """Same fixture, no marker anywhere for PREV and no store record: a session
-    whose hooks truly did not run must still be reported."""
-    home, project, remember, _record, root = _start(tmp_path, with_store_record=False)
+    """Same fixture as the marker-only test above (store record present), with
+    ONLY the transcript marker removed: a session whose hooks truly did not run
+    must still be reported."""
+    home, project, remember, _record, root = _start(tmp_path)
 
     _go(home, project, remember, root)
 
@@ -242,9 +250,17 @@ def test_the_transcript_marker_folder_is_pruned(tmp_path):
     home, project, remember, _record, root = _start(tmp_path)
     _mark_transcript(remember, PREV)
     folder = remember / "tmp" / "capture-alive-transcript.d"
+    now = time.time()
     for i in range(260):
-        (folder / f"old-{i:03d}").write_text("")
+        f = folder / f"old-{i:03d}"
+        f.write_text("")
+        os.utime(f, (now - 10000 + i * 10, now - 10000 + i * 10))
 
     _go(home, project, remember, root)
 
-    assert len(list(folder.iterdir())) <= 200, "the folder grows without bound"
+    kept = sorted(p.name for p in folder.iterdir())
+    # 261 entries (260 old + PREV, written just now) pruned to exactly 200,
+    # keeping the newest: not emptied, not left to grow.
+    assert len(kept) == 200, len(kept)
+    assert PREV in kept and "old-259" in kept
+    assert "old-000" not in kept and "old-060" not in kept
