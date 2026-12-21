@@ -813,8 +813,10 @@ fi
 # that costs a process each time. The mkdir still runs — and still gates the
 # write on its success — the first time, and on any run where it is missing.
 # #920 gap 1
-if [ -d "$REMEMBER_DIR/tmp/capture-alive.d" ] \
-    || { ! _remember_dir_is_unsafe && mkdir -p "$REMEMBER_DIR/tmp/capture-alive.d" 2>/dev/null; }; then
+if { [ -d "$REMEMBER_DIR/tmp/capture-alive.d" ] \
+    && [ -d "$REMEMBER_DIR/tmp/capture-alive-transcript.d" ]; } \
+    || { ! _remember_dir_is_unsafe && mkdir -p "$REMEMBER_DIR/tmp/capture-alive.d" \
+    "$REMEMBER_DIR/tmp/capture-alive-transcript.d" 2>/dev/null; }; then
     # The id becomes a path component, so it is checked rather than trusted:
     # it comes from a filename in the transcript dir, and `..` or a slash
     # would escape the store. Real session ids are UUIDs.
@@ -824,26 +826,34 @@ if [ -d "$REMEMBER_DIR/tmp/capture-alive.d" ] \
     else
         : > "$REMEMBER_DIR/tmp/capture-alive.d/$SESSION_ID" 2>/dev/null || true
     fi
-    # #1159: a RESUMED session (an Agent SDK client resuming `<A>`) keeps
-    # appending to the ORIGINAL transcript `<A>.jsonl` while stdin carries a NEW
-    # session id `<B>`. The marker above is then named `<B>`, but SessionStart's
-    # capture-gap check derives the previous session's id from the transcript
-    # FILENAME (`<A>`) -- so `capture_was_seen "<A>"` failed and a healthy,
-    # fully-captured session was reported as "not captured live". Also mark the
-    # basename of the transcript this call actually serviced, when it differs.
-    # Written here (builtins only: parameter expansion, `[`, a redirect) rather
-    # than found at SessionStart by scanning the transcript, which can be
-    # hundreds of MB. It vouches only for a file this hook was handed, so a
-    # sibling transcript whose hooks never ran still gets no marker.
-    _CA_BASE="${TRANSCRIPT##*[/\\]}"
-    _CA_BASE="${_CA_BASE%.jsonl}"
-    if [ "$_CA_BASE" != "$SESSION_ID" ] \
-        && [ -n "$_CA_BASE" ] \
-        && [ -n "${_CA_BASE#.}" ] && [ -n "${_CA_BASE#..}" ] \
-        && [[ "$_CA_BASE" != *[!A-Za-z0-9._-]* ]]; then
-        : > "$REMEMBER_DIR/tmp/capture-alive.d/$_CA_BASE" 2>/dev/null || true
-    fi
 fi
+# #1159: a resumed session keeps appending to its ORIGINAL transcript A.jsonl
+# while stdin carries a NEW session id B; the capture-gap check names the
+# previous session after the transcript FILENAME, so also record that basename.
+# A SEPARATE directory, NOT capture-alive.d: that one is also the #1046
+# recovery guard's evidence that this store captured an id, and the content of
+# A was already saved under B. Mixed in, it would let a later session
+# force-save A again (a duplicate summary, or a save of a transcript B is still
+# appending to). This marker means captured live under ANOTHER id: the notice
+# accepts it and recovery skips the force-save.
+# Only a transcript living in SESSION_DIR counts (a Codex rollout file lives
+# elsewhere, never equals a session id, and would only churn the pruning cap).
+# Same guards as SESSION_ID, byte-wise via local LC_ALL=C: no dot or dot-dot,
+# no leading dash, nothing outside the ASCII filename set.
+_remember_mark_transcript_alive() {
+    local LC_ALL=C
+    local _b="${1##*[/\\]}"
+    _b="${_b%.jsonl}"
+    [ -n "$_b" ] && [ "$_b" != "$2" ] || return 0
+    [ "${1%/*}" = "$SESSION_DIR" ] || return 0
+    if [ -z "${_b#.}" ] || [ -z "${_b#..}" ] || [ "${_b#-}" != "$_b" ] \
+        || [[ "$_b" == *[!A-Za-z0-9._-]* ]]; then
+        return 0
+    fi
+    [ -d "$REMEMBER_DIR/tmp/capture-alive-transcript.d" ] || return 0
+    : > "$REMEMBER_DIR/tmp/capture-alive-transcript.d/$_b" 2>/dev/null || true
+}
+_remember_mark_transcript_alive "$TRANSCRIPT" "$SESSION_ID"
 # `read`, not `cat` (#230), to decide whether the atomic tmp+mv rewrite
 # below is even needed. The overwhelming majority of tool calls happen
 # inside the same session as the one before them (#1011): capture-alive

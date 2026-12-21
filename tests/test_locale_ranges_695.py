@@ -224,7 +224,8 @@ ALLOWLIST: dict[tuple[str, int], str] = {
     # by #920's unsafe-dir guards at the notice-marker mkdir and the
     # capture-alive.d mkdir, both just above (772->778, 815->822).
     ("scripts/post-tool-hook.sh", 778): _CASE,
-    ("scripts/post-tool-hook.sh", 822): _CASE,
+    # #1159: +2 (822->824), see the note above the 1111/1229 pins below.
+    ("scripts/post-tool-hook.sh", 824): _CASE,
     # The #913 transcript-scan sidecar's own key: a filename component, same
     # [A-Za-z0-9._-]+ charset as SESSION_ID right above, never locale text --
     # measured the same way, same reason. Shifted +27 (957->984, 1059->1086)
@@ -251,12 +252,13 @@ ALLOWLIST: dict[tuple[str, int], str] = {
     # its only bracket patterns are digit classes, which this scanner skips.
     # Shifted +7 again (1075->1082, 1193->1200) by #920's unsafe-dir guard
     # comments added earlier in this file.
-    # #1159: the resumed-session capture-alive marker (line 843, a new
-    # sanitiser of the same ASCII-only filename-component charset as SESSION_ID
-    # above) shifted these two by +19 (1082->1101, 1200->1219).
-    ("scripts/post-tool-hook.sh", 843): _CASE,
-    ("scripts/post-tool-hook.sh", 1101): _CASE,
-    ("scripts/post-tool-hook.sh", 1219): _CASE,
+    # #1159: the resumed-session marker adds a second capture-alive.d name to
+    # the dir-creation condition and the _remember_mark_transcript_alive()
+    # function (its own bracket range is covered by `local LC_ALL=C`, so it
+    # needs no entry): +2 at the capture-alive.d guard (822->824) and +29
+    # further down (1082->1111, 1200->1229).
+    ("scripts/post-tool-hook.sh", 1111): _CASE,
+    ("scripts/post-tool-hook.sh", 1229): _CASE,
     ("scripts/session-end-hook.sh", 196): _CASE,
     ("scripts/session-end-hook.sh", 204): _CASE,
     ("scripts/session-start-hook.sh", 421): _CASE,

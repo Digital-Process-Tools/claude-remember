@@ -1054,6 +1054,24 @@ _remember_recovery_prev_id_vouched() {
     return 1
 }
 
+# #1159: PostToolUse records, per transcript basename, that a RESUMED session
+# (new id B) was captured live while appending to the original transcript A.
+# Exit 0 if $1 (a PREV_ID taken off a transcript filename) has such a marker.
+# Same id sanitising as the two functions around it, byte-wise.
+_remember_prev_id_captured_under_other_id() {
+    local LC_ALL=C
+    local _d _ok
+    [ -n "$1" ] || return 1
+    printf -v _d '\056'
+    _ok="^[A-Za-z0-9${_d}_-]*\$"
+    if [ "$1" = "$_d" ] || [ "$1" = "$_d$_d" ]; then
+        return 1
+    elif ! [[ "$1" =~ $_ok ]]; then
+        return 1
+    fi
+    [ -e "$REMEMBER_DIR/tmp/capture-alive-transcript.d/$1" ]
+}
+
 # #1087: narrows the one-time upgrade grace further down so it never
 # rescues a conversation that is still live, or that another store already
 # claims. Consulted ONLY when the grace would otherwise apply (roster-epoch
@@ -1300,7 +1318,12 @@ if [ -d "$SESSIONS_DIR" ] && [ -f "$LAST_SAVE_FILE" ] && [ -n "$PREV_ID" ]; then
         # sources lib-memory-dir.sh (none shipped today, but nothing enforces
         # it) keeps the pre-#1046 behaviour rather than silently skipping
         # every recovery.
-        if [ -n "$REMEMBER_DIR" ] && [ "$_remember_roster_epoch_grace" != "true" ] \
+        if [ -n "$REMEMBER_DIR" ] && _remember_prev_id_captured_under_other_id "$PREV_ID"; then
+            # #1159: a resumed session appended to this transcript under a
+            # newer id, so its content was already saved live. A force-save
+            # would duplicate it, or snapshot a transcript still growing.
+            log "hook" "recovery: skipping force-save of $PREV_ID -- captured live under another session id (resumed session appending to this transcript, #1159)"
+        elif [ -n "$REMEMBER_DIR" ] && [ "$_remember_roster_epoch_grace" != "true" ] \
             && ! _remember_recovery_prev_id_vouched "$PREV_ID"; then
             log "hook" "recovery: skipping force-save of $PREV_ID -- no capture-alive.d marker or legacy capture-alive slot under this REMEMBER_DIR (#1046: may belong to a different store sharing this project's transcript directory)"
             # #1046 round 2: the #200 capture-gap notice below reads the SAME
@@ -1437,6 +1460,10 @@ fi
 # the wording says so.
 CAPTURE_ALIVE="$REMEMBER_DIR/tmp/capture-alive"
 CAPTURE_SEEN_DIR="$REMEMBER_DIR/tmp/capture-alive.d"
+# #1159: transcript-name markers of resumed sessions (see post-tool-hook.sh);
+# kept apart from CAPTURE_SEEN_DIR so recovery never reads them as "this id was
+# captured under its own name".
+CAPTURE_TRANSCRIPT_SEEN_DIR="$REMEMBER_DIR/tmp/capture-alive-transcript.d"
 # #1046 final review: session-start-hook.sh's own per-session roster
 # marker (its own folder, kept separate from CAPTURE_SEEN_DIR above -- see
 # that write site's comment for why) is bounded the same way and by the
@@ -1483,6 +1510,8 @@ capture_was_seen() {
         :
     else
         [ -e "$CAPTURE_SEEN_DIR/$1" ] && return 0
+        # #1159: a resumed session appended to this transcript under a new id.
+        [ -e "$CAPTURE_TRANSCRIPT_SEEN_DIR/$1" ] && return 0
     fi
     # 2. The legacy single slot. Kept as evidence rather than dropped so the
     #    first run after an upgrade — old file present, new store empty — is
@@ -1542,6 +1571,7 @@ _remember_prune_keep_newest() {
 }
 _remember_prune_keep_newest "$CAPTURE_SEEN_DIR" "$CAPTURE_SEEN_KEEP"
 _remember_prune_keep_newest "$SESSION_STARTED_DIR" "$CAPTURE_SEEN_KEEP"
+_remember_prune_keep_newest "$CAPTURE_TRANSCRIPT_SEEN_DIR" "$CAPTURE_SEEN_KEEP"
 
 # PREV_ID and PREV_JSONL were resolved once, above, for this check and for
 # recovery both. Guard against the honest zero-tool session too: a conversation
