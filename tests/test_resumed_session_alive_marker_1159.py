@@ -10,15 +10,16 @@ and the "not captured live" notice fired as a false alarm.
 The fix is on the write side (builtin-only, no scan of the transcript at
 SessionStart): PostToolUse also records the transcript's own basename when it
 differs from the stdin session id -- in its OWN directory,
-`tmp/capture-alive-transcript.d`, NOT `capture-alive.d`. The #1046 recovery
-guard reads `capture-alive.d` as "this store captured that id", and A's content
-was already saved under B: a marker there would make a later session force-save
-A again (a duplicate, or a snapshot of a transcript B is still appending to).
-The notice accepts the new marker; recovery skips the force-save.
+`tmp/capture-alive-transcript.d`, NOT `capture-alive.d`. The marker means
+"PostToolUse ran for this transcript", not "A was saved", so it affects ONLY the
+notice (`capture_was_seen`); recovery behaves exactly as before.
 
 Positive controls throughout: a transcript no PostToolUse serviced gets no
-marker and still gets the notice; an id vouched under its own name is still
-force-saved.
+marker and still gets the notice; recovery still force-saves an id vouched under
+its own name, and still skips one that only has the transcript marker.
+
+The hook is a bash script, so none of this runs without bash: the module skips
+on win32 like its siblings (docs/windows-skip-triage.md carries its row).
 """
 
 from __future__ import annotations
@@ -38,10 +39,7 @@ from tests.test_post_tool_fast_path_350 import (
     _run,
 )
 from tests.test_session_start_prev_session_270 import (
-    OLDER,
     PREV,
-    TOOL_USE_LINE,
-    _await_record,
     _notice,
     _payload,
     _plugin_root_with_stub_save,
@@ -56,7 +54,11 @@ pytestmark = pytest.mark.skipif(
     reason="bash hook subprocess + POSIX semantics -- not portable to Windows runners",
 )
 
-CURRENT = "cccccccc-0000-4000-8000-000000000003"
+ORIG_A = "aaaaaaaa-1111-4111-8111-00000000000a"
+RESUMED_B = "bbbbbbbb-2222-4222-8222-00000000000b"
+SILENT_C = "cccccccc-3333-4333-8333-00000000000c"
+DASH_NAME = "-dash-name"
+CODEX_NAME = "rollout-2026-01-01T00-00-00-" + ORIG_A
 
 
 def _stdin(session_id: str, transcript: Path) -> bytes:
@@ -70,15 +72,13 @@ def _names(remember: Path, folder: str):
     return sorted(p.name for p in d.iterdir()) if d.is_dir() else []
 
 
-def _post_tool(tmp_path, transcript_id, stdin_id, *, move_to=None):
+def _post_tool(tmp_path, transcript_id, stdin_id):
     home, project, remember = _project(
         tmp_path, cooldown_ts=int(time.time()), session_id=transcript_id)
     env = _env(tmp_path, home, project)
     _prime(env)
-    transcript = next((home / ".claude" / "projects").glob("*/" + transcript_id + ".jsonl"))
-    if move_to is not None:
-        move_to.parent.mkdir(parents=True, exist_ok=True)
-        transcript = transcript.rename(move_to)
+    transcript = next(
+        (home / ".claude" / "projects").glob("*/" + transcript_id + ".jsonl"))
     result = _run(env, stdin=_stdin(stdin_id, transcript))
     _reap(remember)
     assert result.returncode == 0, repr(result.stderr[:400])
@@ -86,39 +86,29 @@ def _post_tool(tmp_path, transcript_id, stdin_id, *, move_to=None):
 
 
 def test_a_resumed_session_marks_the_transcript_basename_in_its_own_folder(tmp_path):
-    remember = _post_tool(tmp_path, "orig-A", "resumed-B")
+    remember = _post_tool(tmp_path, ORIG_A, RESUMED_B)
 
-    assert _names(remember, "capture-alive.d") == ["resumed-B"], (
+    assert _names(remember, "capture-alive.d") == [RESUMED_B], (
         "the stdin-id marker must be alone in capture-alive.d: the recovery "
         "guard reads that folder as 'this id was captured under its own name'"
     )
-    assert _names(remember, "capture-alive-transcript.d") == ["orig-A"]
+    assert _names(remember, "capture-alive-transcript.d") == [ORIG_A]
 
 
 def test_an_ordinary_session_writes_exactly_one_marker(tmp_path):
-    remember = _post_tool(tmp_path, "same-id", "same-id")
+    remember = _post_tool(tmp_path, ORIG_A, ORIG_A)
 
-    assert _names(remember, "capture-alive.d") == ["same-id"]  # control: it ran
+    assert _names(remember, "capture-alive.d") == [ORIG_A]  # control: it ran
     assert _names(remember, "capture-alive-transcript.d") == []
 
 
-def test_a_transcript_outside_the_session_dir_is_not_marked(tmp_path):
-    """Codex names its transcript rollout-<date>-<uuid> and keeps it outside
-    SESSION_DIR; it never equals a session id, so writing it on every call
-    would only fill the pruning cap."""
-    remember = _post_tool(
-        tmp_path, "orig-A", "resumed-B",
-        move_to=tmp_path / "codex" / "rollout-2026-01-01-abc.jsonl",
-    )
+@pytest.mark.parametrize("name", [DASH_NAME, CODEX_NAME])
+def test_a_name_that_is_not_a_session_id_is_not_marked(tmp_path, name):
+    """Only a UUID-shaped basename counts: a Codex rollout-<date>-<uuid> name or a
+    leading-dash name is never a session id, whatever directory it lives in."""
+    remember = _post_tool(tmp_path, name, RESUMED_B)
 
-    assert _names(remember, "capture-alive.d") == ["resumed-B"]  # control: it ran
-    assert _names(remember, "capture-alive-transcript.d") == []
-
-
-def test_a_leading_dash_name_is_refused_like_the_session_id_guard(tmp_path):
-    remember = _post_tool(tmp_path, "-dash-A", "resumed-B")
-
-    assert _names(remember, "capture-alive.d") == ["resumed-B"]  # control: it ran
+    assert _names(remember, "capture-alive.d") == [RESUMED_B]  # control: it ran
     assert _names(remember, "capture-alive-transcript.d") == []
 
 
@@ -126,95 +116,135 @@ def test_a_session_whose_hooks_never_ran_gets_no_marker(tmp_path):
     """The notice exists to catch silent capture failure: a sibling transcript
     in the same folder that no PostToolUse serviced must stay unmarked."""
     home, project, remember = _project(
-        tmp_path, cooldown_ts=int(time.time()), session_id="orig-A")
+        tmp_path, cooldown_ts=int(time.time()), session_id=ORIG_A)
     session_dir = next((home / ".claude" / "projects").iterdir())
-    (session_dir / "silent-C.jsonl").write_text("{}", encoding="utf-8")
+    (session_dir / (SILENT_C + ".jsonl")).write_text("{}", encoding="utf-8")
     env = _env(tmp_path, home, project)
     _prime(env)
 
-    _run(env, stdin=_stdin("resumed-B", session_dir / "orig-A.jsonl"))
+    _run(env, stdin=_stdin(RESUMED_B, session_dir / (ORIG_A + ".jsonl")))
     _reap(remember)
 
     names = _names(remember, "capture-alive-transcript.d")
-    assert "orig-A" in names  # control: the run did write markers
-    assert "silent-C" not in names, repr(names)
+    assert ORIG_A in names  # control: the run did write markers
+    assert SILENT_C not in names, repr(names)
+
+
+def test_the_primary_marker_survives_an_unmakeable_transcript_folder(tmp_path):
+    """A failure to create the transcript folder must not cost the primary
+    capture-alive.d/<id> marker (the two are created independently)."""
+    home, project, remember = _project(
+        tmp_path, cooldown_ts=int(time.time()), session_id=ORIG_A)
+    # A regular FILE where the folder should be: mkdir -p cannot succeed.
+    (remember / "tmp" / "capture-alive-transcript.d").write_text("")
+    env = _env(tmp_path, home, project)
+    _prime(env)
+    transcript = next(
+        (home / ".claude" / "projects").glob("*/" + ORIG_A + ".jsonl"))
+
+    _run(env, stdin=_stdin(RESUMED_B, transcript))
+    _reap(remember)
+
+    assert _names(remember, "capture-alive.d") == [RESUMED_B]
 
 
 # -- End to end: the real SessionStart after a resumed session ---------------
 
-def _resumed_prev(tmp_path):
-    """PREV is the transcript a resumed session B kept appending to: only the
-    transcript-name marker exists for it, nothing under its own id."""
-    home, project, remember, _ = _startup_project(tmp_path)
+CURRENT = "cccccccc-0000-4000-8000-000000000003"
+SKIP_LINE = "no capture-alive.d marker or legacy capture-alive slot"
+
+
+def _mark_transcript(remember: Path, session_id: str):
     folder = remember / "tmp" / "capture-alive-transcript.d"
-    folder.mkdir(parents=True)
-    (folder / PREV).write_text("")
-    (remember / "tmp" / "last-save.json").write_text(json.dumps({"sessions": {}}))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / session_id).write_text("")
+
+
+def _start(tmp_path, *, with_store_record=True):
+    home, project, remember, _ = _startup_project(tmp_path)
+    if with_store_record:
+        (remember / "tmp" / "last-save.json").write_text(
+            json.dumps({"sessions": {}}))
     record = tmp_path / "save-argv.txt"
     root = _plugin_root_with_stub_save(tmp_path, record)
     return home, project, remember, record, root
 
 
-def _start(home, project, remember, root):
-    return _start_run(
+def _go(home, project, remember, root):
+    result = _start_run(
         _start_env(home, project, remember, plugin_root=root),
         _payload(CURRENT),
         script=root / "scripts" / "session-start-hook.sh",
     )
-
-
-def test_session_start_after_a_resumed_session_neither_warns_nor_force_saves(tmp_path):
-    home, project, remember, record, root = _resumed_prev(tmp_path)
-
-    result = _start(home, project, remember, root)
-
     assert result.returncode == 0, repr(result.stderr[:400])
-    assert not _notice(remember).exists(), (
-        "the capture-gap notice fired for a session captured live under "
-        "another id (the resumed one)"
+
+
+def _saved(record: Path) -> str:
+    return record.read_text().strip() if record.exists() else ""
+
+
+def _everything_logged(remember: Path) -> str:
+    chunks = []
+    for p in remember.rglob("*"):
+        if p.is_file() and p.stat().st_size < 2_000_000:
+            try:
+                chunks.append(p.read_text(errors="replace"))
+            except OSError:
+                pass
+    return "\n".join(chunks)
+
+
+def test_transcript_marker_only_silences_the_notice_and_leaves_recovery_alone(tmp_path):
+    """The resumed A has ONLY the transcript marker: no notice, and recovery is
+    exactly what main does for an id with no capture-alive.d entry -- skipped,
+    with the old #1046 log line."""
+    home, project, remember, record, root = _start(tmp_path)
+    _mark_transcript(remember, PREV)
+
+    _go(home, project, remember, root)
+
+    assert not _notice(remember).exists(), "false alarm on a resumed session"
+    assert _saved(record) == "", "recovery force-saved without a vouching marker"
+    assert SKIP_LINE in _everything_logged(remember), (
+        "recovery no longer logs the unchanged #1046 skip line"
     )
-    saved = record.read_text() if record.exists() else ""
-    assert saved.strip() == "", (
-        "recovery force-saved a transcript a resumed session already captured "
-        "(duplicate summary, or a snapshot of a file still being appended to): "
-        + repr(saved)
-    )
-    assert OLDER not in saved
+
+
+def test_both_markers_still_force_save_and_stay_quiet(tmp_path):
+    """A vouched under its own name AND carrying a transcript marker: recovery
+    is unchanged from main (force-saved), and there is no notice."""
+    home, project, remember, record, root = _start(tmp_path)
+    _vouch(remember, PREV)
+    _mark_transcript(remember, PREV)
+
+    _go(home, project, remember, root)
+
+    assert not _notice(remember).exists()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and not _saved(record):
+        time.sleep(0.05)
+    assert PREV in _saved(record)
 
 
 def test_control_a_silent_transcript_still_gets_the_notice(tmp_path):
     """Same fixture, no marker anywhere for PREV and no store record: a session
     whose hooks truly did not run must still be reported."""
-    home, project, remember, _ = _startup_project(tmp_path)
-    root = _plugin_root_with_stub_save(tmp_path, tmp_path / "save-argv.txt")
+    home, project, remember, _record, root = _start(tmp_path, with_store_record=False)
 
-    result = _start(home, project, remember, root)
+    _go(home, project, remember, root)
 
-    assert result.returncode == 0, repr(result.stderr[:400])
     assert _notice(remember).exists(), (
         "a transcript with no capture evidence at all no longer raises the notice"
     )
 
 
-def test_control_recovery_still_force_saves_an_id_vouched_under_its_own_name(tmp_path):
-    home, project, remember, _ = _startup_project(tmp_path)
-    _vouch(remember, PREV)
-    (remember / "tmp" / "last-save.json").write_text(json.dumps({"sessions": {}}))
-    record = tmp_path / "save-argv.txt"
-    root = _plugin_root_with_stub_save(tmp_path, record)
-
-    _start(home, project, remember, root)
-
-    assert PREV in _await_record(record)
-
-
 def test_the_transcript_marker_folder_is_pruned(tmp_path):
-    home, project, remember, _record, root = _resumed_prev(tmp_path)
+    home, project, remember, _record, root = _start(tmp_path)
+    _mark_transcript(remember, PREV)
     folder = remember / "tmp" / "capture-alive-transcript.d"
     for i in range(260):
         (folder / f"old-{i:03d}").write_text("")
 
-    _start(home, project, remember, root)
+    _go(home, project, remember, root)
 
     assert len(list(folder.iterdir())) <= 200, "the folder grows without bound"
-    assert TOOL_USE_LINE  # imported fixture constant kept referenced

@@ -1054,24 +1054,6 @@ _remember_recovery_prev_id_vouched() {
     return 1
 }
 
-# #1159: PostToolUse records, per transcript basename, that a RESUMED session
-# (new id B) was captured live while appending to the original transcript A.
-# Exit 0 if $1 (a PREV_ID taken off a transcript filename) has such a marker.
-# Same id sanitising as the two functions around it, byte-wise.
-_remember_prev_id_captured_under_other_id() {
-    local LC_ALL=C
-    local _d _ok
-    [ -n "$1" ] || return 1
-    printf -v _d '\056'
-    _ok="^[A-Za-z0-9${_d}_-]*\$"
-    if [ "$1" = "$_d" ] || [ "$1" = "$_d$_d" ]; then
-        return 1
-    elif ! [[ "$1" =~ $_ok ]]; then
-        return 1
-    fi
-    [ -e "$REMEMBER_DIR/tmp/capture-alive-transcript.d/$1" ]
-}
-
 # #1087: narrows the one-time upgrade grace further down so it never
 # rescues a conversation that is still live, or that another store already
 # claims. Consulted ONLY when the grace would otherwise apply (roster-epoch
@@ -1318,12 +1300,7 @@ if [ -d "$SESSIONS_DIR" ] && [ -f "$LAST_SAVE_FILE" ] && [ -n "$PREV_ID" ]; then
         # sources lib-memory-dir.sh (none shipped today, but nothing enforces
         # it) keeps the pre-#1046 behaviour rather than silently skipping
         # every recovery.
-        if [ -n "$REMEMBER_DIR" ] && _remember_prev_id_captured_under_other_id "$PREV_ID"; then
-            # #1159: a resumed session appended to this transcript under a
-            # newer id, so its content was already saved live. A force-save
-            # would duplicate it, or snapshot a transcript still growing.
-            log "hook" "recovery: skipping force-save of $PREV_ID -- captured live under another session id (resumed session appending to this transcript, #1159)"
-        elif [ -n "$REMEMBER_DIR" ] && [ "$_remember_roster_epoch_grace" != "true" ] \
+        if [ -n "$REMEMBER_DIR" ] && [ "$_remember_roster_epoch_grace" != "true" ] \
             && ! _remember_recovery_prev_id_vouched "$PREV_ID"; then
             log "hook" "recovery: skipping force-save of $PREV_ID -- no capture-alive.d marker or legacy capture-alive slot under this REMEMBER_DIR (#1046: may belong to a different store sharing this project's transcript directory)"
             # #1046 round 2: the #200 capture-gap notice below reads the SAME
