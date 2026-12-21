@@ -70,6 +70,8 @@ In the second shape the hook prints one line saying it is **not** redirecting st
 
 Its "Recent errors" section tails **`<your memory store>/logs/hook-errors.log`**. That file is where a hook's own stderr goes: `bootstrap-dirs.sh` points every coding agent hook's stderr at it, and a hook that exits non-zero is reported there with its exit status and its own first lines ([#277](https://github.com/Digital-Process-Tools/claude-remember/issues/277)). It is the single most useful thing to attach to a bug report — most of what makes a plugin failure hard to diagnose from the outside is already written in it, and a report that includes it usually skips a whole round of questions.
 
+If that log cannot be opened for appending (its path became a folder, a synced folder is mid-sync, the disk is full, permissions), the hooks do not show a "hook failed" with a shell error about it ([#1157](https://github.com/Digital-Process-Tools/claude-remember/issues/1157)): they send their stderr to `/dev/null` and carry on. Nothing is recorded while that lasts, so a clean log is not evidence of a healthy run. "Recent errors" says so with a `WARN` when `hook-errors.log` exists but is not a writable regular file, or when it does not exist and the `logs/` folder is not writable; a non-empty log still shows its last lines next to that warning.
+
 ## A save that stalls every time: `unsubstituted placeholders in prompt`
 
 `hook-errors.log` repeating `prompt` `ERROR: unsubstituted placeholders in prompt` on every save

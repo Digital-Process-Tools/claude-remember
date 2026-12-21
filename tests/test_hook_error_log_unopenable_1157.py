@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from pipeline.slug import session_dir_slug as _slug
+from tests.env_cache import write_config
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
@@ -45,9 +46,10 @@ def _project(tmp_path: Path):
     session_dir.mkdir(parents=True)
     (remember / "tmp").mkdir(parents=True)
     (remember / "logs").mkdir(parents=True)
-    (remember / "config.json").write_text(
-        json.dumps({"thresholds": {"delta_lines_trigger": 5000}}), encoding="utf-8"
-    )
+    # write_config backdates the layer: bash 3.2 compares file times in whole
+    # seconds, so a config written in the same second as the cache would
+    # invalidate it every run and the fast path would never be reached.
+    write_config(remember / "config.json", {"thresholds": {"delta_lines_trigger": 5000}})
     (session_dir / f"{SESSION}.jsonl").write_text(TOOL_LINE * 3)
     env = {
         **os.environ,
@@ -116,11 +118,24 @@ def _instrumented_plugin(tmp_path: Path) -> Path:
     text = hook.read_text(encoding="utf-8")
     anchor = "    dispatch() { :; }" + chr(10)
     assert text.count(anchor) == 1, "fast-path anchor moved"
-    hook.write_text(
-        text.replace(anchor, "    echo " + FAST_PATH_MARK + " " + TO_STDERR + chr(10) + anchor),
-        encoding="utf-8",
+    # Two channels: stderr (what the log redirect captures) and a plain file in
+    # tmp_path, readable even while the log is blocked and stderr is /dev/null.
+    probe = (
+        "    echo " + FAST_PATH_MARK + " " + TO_STDERR
+        + "; echo " + FAST_PATH_MARK + " " + chr(62) * 2 + " " + chr(39) + str(_probe_file(tmp_path)) + chr(39)
+        + chr(10)
     )
+    hook.write_text(text.replace(anchor, probe + anchor), encoding="utf-8")
     return root
+
+
+def _probe_file(tmp_path: Path) -> Path:
+    return tmp_path / "fast-probe.txt"
+
+
+def _probe_count(tmp_path: Path) -> int:
+    f = _probe_file(tmp_path)
+    return f.read_text(encoding="utf-8").count(FAST_PATH_MARK) if f.exists() else 0
 
 
 def _checkout_status() -> str:
@@ -157,20 +172,34 @@ def _run_hook(hook: Path, env):
                           capture_output=True, text=True, timeout=120)
 
 
+def _prime(hook: Path, env):
+    """Publish the env cache the way a real session does: SessionStart and the
+    prompt hook publish it before the first tool call. A post-tool run does
+    not reliably publish under macOS bash 3.2 (the #350 tests prime the same
+    way), so the fast path would never be reached."""
+    prompt_hook = hook.parent / "user-prompt-hook.sh"
+    payload = json.dumps({"session_id": SESSION, "prompt": "hi"})
+    return subprocess.run(["bash", str(prompt_hook)], env=env, input=payload,
+                          capture_output=True, text=True, timeout=120)
+
+
 def test_fast_path_survives_unopenable_log(tmp_path):
     env, remember, hook = _fast_env(tmp_path)
     log = remember / "logs" / "hook-errors.log"
     # Run 1 resolves paths and publishes the env cache; run 2 takes the fast path.
-    first = _run_hook(hook, env)
+    first = _prime(hook, env)
     assert first.returncode == 0, first.stderr
     _block_log(remember)
+    assert _probe_count(tmp_path) == 0, "run 1 should have been the slow path"
     second = _run_hook(hook, env)
     _assert_quiet(second)
     assert FAST_PATH_MARK not in second.stderr, second.stderr
-    # Proof that run 2 WAS the fast path, holding for the source hooks and the
-    # compiled build alike (the compiled leg inlines bootstrap-dirs.sh, so a
-    # probe there never runs): once the log is openable again, the same cache
-    # state emits the fast-path-only probe line into it.
+    # Run 2 WAS the fast path: its probe reached the second channel (a file in
+    # tmp_path) although stderr and the log were both unavailable. This holds
+    # for the source hooks and the compiled build alike (the compiled leg
+    # inlines bootstrap-dirs.sh, so a probe there would never run).
+    assert _probe_count(tmp_path) == 1, "run 2 did not take the fast path"
+    # And with the log openable again the same state writes the probe into it.
     log.rmdir()
     third = _run_hook(hook, env)
     assert third.returncode == 0, third.stderr
@@ -180,7 +209,7 @@ def test_fast_path_survives_unopenable_log(tmp_path):
 def test_positive_control_fast_path_stderr_lands_in_writable_log(tmp_path):
     """The fast path's own redirect still works: its probe line goes to the log."""
     env, remember, hook = _fast_env(tmp_path)
-    assert _run_hook(hook, env).returncode == 0
+    assert _prime(hook, env).returncode == 0
     log = remember / "logs" / "hook-errors.log"
     second = _run_hook(hook, env)
     assert FAST_PATH_MARK in log.read_text(encoding="utf-8"), (second.stderr, log.read_text())

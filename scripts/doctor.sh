@@ -1053,16 +1053,27 @@ _ERR_LOG="$REMEMBER_DIR/logs/hook-errors.log"
 # #1157: every hook now swallows a failed open of this log (stderr goes to
 # /dev/null rather than a "hook failed" in front of the user), so a log that
 # cannot be opened must be reported HERE or it reads as "no errors".
-if [ -e "$_ERR_LOG" ] && { [ ! -f "$_ERR_LOG" ] || [ ! -w "$_ERR_LOG" ]; }; then
-    echo "WARN $_ERR_LOG exists but is not a writable regular file -- hooks cannot record their errors, so this section cannot tell you they are clean. Remove or repair it."
+# Appending needs write access to the FILE, so a read-only folder only matters
+# when there is no log yet to append to. The probe is a real append of nothing
+# (doctor is not hot-path); it is only run on a file that already exists, so
+# doctor never creates the log. The tail below is its own `if`: a non-empty log
+# that cannot be written is exactly the one whose last lines explain the break.
+_ERR_LOG_BROKEN=0
+if [ -e "$_ERR_LOG" ]; then
+    if [ ! -f "$_ERR_LOG" ] || ! { : >> "$_ERR_LOG"; } 2>/dev/null; then
+        _ERR_LOG_BROKEN=1
+        echo "WARN $_ERR_LOG exists but is not a writable regular file -- hooks cannot record their errors, so this section cannot tell you they are clean. Remove or repair it."
+    fi
 elif [ -d "$REMEMBER_DIR/logs" ] && [ ! -w "$REMEMBER_DIR/logs" ]; then
-    echo "WARN $REMEMBER_DIR/logs is not writable -- hooks cannot record their errors, so this section cannot tell you they are clean."
-elif [ -s "$_ERR_LOG" ]; then
+    _ERR_LOG_BROKEN=1
+    echo "WARN $REMEMBER_DIR/logs is not writable and has no hook-errors.log -- hooks cannot record their errors, so this section cannot tell you they are clean."
+fi
+if [ -f "$_ERR_LOG" ] && [ -s "$_ERR_LOG" ]; then
     echo "WARN $_ERR_LOG is non-empty, last 5 lines:"
     tail -n 5 "$_ERR_LOG" | while IFS= read -r _line; do
         echo "     $_line"
     done
-else
+elif [ "$_ERR_LOG_BROKEN" = "0" ]; then
     echo "OK   No hook errors logged ($_ERR_LOG empty or absent)"
 fi
 echo ""

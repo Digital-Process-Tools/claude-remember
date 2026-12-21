@@ -25,7 +25,7 @@ FLAG = "not a writable regular file"
 
 
 def _recent_errors(stdout: str) -> str:
-    return stdout.split("-- Recent errors --", 1)[1].split("-- ", 1)[0]
+    return stdout.split("-- Recent errors --", 1)[1].split(chr(10) + "-- ", 1)[0]
 
 
 def test_a_log_that_is_a_directory_is_flagged(tmp_path):
@@ -44,6 +44,54 @@ def test_positive_control_a_healthy_log_is_not_flagged(tmp_path):
     section = _recent_errors(_run(home, project, remember).stdout)
     assert FLAG not in section, section
     assert "No hook errors logged" in section, section
+
+
+needs_non_root = pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root ignores the mode bits these cases depend on",
+)
+FOLDER_FLAG = "logs is not writable"
+
+
+def _chmod_run(tmp_path, *, log_text, log_mode, dir_mode):
+    home, project, remember = _project(tmp_path)
+    logs = remember / "logs"
+    logs.mkdir(parents=True)
+    log = logs / "hook-errors.log"
+    if log_text is not None:
+        log.write_text(log_text, encoding="utf-8")
+        os.chmod(log, log_mode)
+    os.chmod(logs, dir_mode)
+    try:
+        return _recent_errors(_run(home, project, remember).stdout)
+    finally:
+        os.chmod(logs, 0o755)
+        if log_text is not None:
+            os.chmod(log, 0o644)
+
+
+@needs_non_root
+def test_a_writable_log_in_a_read_only_folder_is_not_flagged(tmp_path):
+    """Appending needs write permission on the FILE, not on its folder."""
+    section = _chmod_run(tmp_path, log_text="", log_mode=0o644, dir_mode=0o555)
+    assert FOLDER_FLAG not in section, section
+    assert FLAG not in section, section
+    assert "No hook errors logged" in section, section
+
+
+@needs_non_root
+def test_an_unwritable_non_empty_log_is_flagged_and_still_shows_its_tail(tmp_path):
+    section = _chmod_run(tmp_path, log_text="boom-1157-tail" + chr(10), log_mode=0o444, dir_mode=0o755)
+    assert FLAG in section, section
+    assert "boom-1157-tail" in section, section
+
+
+@needs_non_root
+def test_a_missing_log_in_a_read_only_folder_is_flagged(tmp_path):
+    """Positive control for the folder branch: no log to append to, no way to create one."""
+    section = _chmod_run(tmp_path, log_text=None, log_mode=0, dir_mode=0o555)
+    assert FOLDER_FLAG in section, section
+    assert "No hook errors logged" not in section, section
 
 
 def test_positive_control_a_non_empty_healthy_log_still_shows_its_tail(tmp_path):

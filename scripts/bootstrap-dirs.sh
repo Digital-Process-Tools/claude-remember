@@ -413,8 +413,9 @@ if [ -d "$REMEMBER_DIR/logs" ]; then
         # gets the real redirect, and an unopenable one parks fd 2 on /dev/null
         # so the hook carries on quietly. A plain `exec` on purpose: `command
         # exec` made the whole hook print nothing under macOS bash 3.2 (#1157
-        # review, observed). A log that opens for the probe and not a moment
-        # later still falls back to /dev/null.
+        # review, observed). In the narrow race where the log opens for the
+        # probe and not a moment later, bash prints its one "cannot open" message
+        # on the live fd 2 before the fallback to /dev/null; that is the residue.
         if { : >> "$REMEMBER_DIR/logs/hook-errors.log"; } 2>/dev/null; then
             exec 2>> "$REMEMBER_DIR/logs/hook-errors.log" || exec 2>/dev/null
         else
