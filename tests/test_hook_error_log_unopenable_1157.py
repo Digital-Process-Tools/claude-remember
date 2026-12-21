@@ -98,15 +98,20 @@ def _instrumented_plugin(tmp_path: Path) -> Path:
     path's log redirect -- a line that can only exist if the fast branch ran.
     It lives in the hook itself, so it survives the compiled build (#900),
     which inlines bootstrap-dirs.sh and would never source an edited copy of
-    it. Every other top-level entry is symlinked.
+    it. The tree is copied, never symlinked into the checkout.
     """
+    # A real COPY of the whole plugin tree, never symlinks into the checkout: a
+    # hook (or a test helper) that wrote, chmod-ed or replaced anything under a
+    # symlinked entry would mutate the launching repo and poison every later
+    # test (conftest's repo-mutation guard exists for exactly that).
     root = tmp_path / "plugin"
-    root.mkdir()
-    for entry in REPO_ROOT.iterdir():
-        if entry.name in (".git", ".claude", "scripts"):
-            continue
-        (root / entry.name).symlink_to(entry)
-    shutil.copytree(SCRIPTS, root / "scripts")
+    shutil.copytree(
+        REPO_ROOT, root, symlinks=True,
+        ignore=shutil.ignore_patterns(
+            ".git", ".claude", "tests", "docs", "__pycache__", ".pytest_cache",
+            ".coverage*", "node_modules", ".venv", "venv",
+        ),
+    )
     hook = root / "scripts" / "post-tool-hook.sh"
     text = hook.read_text(encoding="utf-8")
     anchor = "    dispatch() { :; }" + chr(10)
@@ -116,6 +121,21 @@ def _instrumented_plugin(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     return root
+
+
+def _checkout_status() -> str:
+    return subprocess.run(
+        ["git", "status", "--porcelain", "--ignored"], cwd=REPO_ROOT,
+        capture_output=True, text=True, timeout=60,
+    ).stdout
+
+
+@pytest.fixture(autouse=True)
+def _real_checkout_untouched():
+    """Guard: nothing in this module may change the checkout it runs from."""
+    before = _checkout_status()
+    yield
+    assert _checkout_status() == before, "a #1157 test mutated the real checkout"
 
 
 def _fast_env(tmp_path: Path):

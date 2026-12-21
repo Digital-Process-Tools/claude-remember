@@ -408,13 +408,18 @@ if [ -d "$REMEMBER_DIR/logs" ]; then
     else
         # An unopenable log (path became a directory, a cloud-synced folder
         # mid-sync, ENOSPC, permissions) must not turn into a "hook failed" on
-        # the user's screen (#1157): fd 2 is parked on /dev/null FIRST, so the
-        # shell's own "cannot open" message has nowhere to land, and `command`
-        # strips exec's special-builtin standing so the failure is a status to
-        # swallow rather than an abort. On success the append replaces fd 2; on
-        # failure fd 2 simply stays on /dev/null and the hook carries on quietly.
-        exec 2>/dev/null
-        command exec 2>> "$REMEMBER_DIR/logs/hook-errors.log" || :
+        # the user's screen (#1157): the log is PROBED first, with the shell's
+        # own "cannot open" message sent to /dev/null; only a log that opened
+        # gets the real redirect, and an unopenable one parks fd 2 on /dev/null
+        # so the hook carries on quietly. A plain `exec` on purpose: `command
+        # exec` made the whole hook print nothing under macOS bash 3.2 (#1157
+        # review, observed). A log that opens for the probe and not a moment
+        # later still falls back to /dev/null.
+        if { : >> "$REMEMBER_DIR/logs/hook-errors.log"; } 2>/dev/null; then
+            exec 2>> "$REMEMBER_DIR/logs/hook-errors.log" || exec 2>/dev/null
+        else
+            exec 2>/dev/null
+        fi
     fi
     unset _remember_bd_keep_fd2
 fi

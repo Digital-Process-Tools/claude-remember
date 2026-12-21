@@ -327,9 +327,9 @@ if [ "$_REMEMBER_FAST" = "1" ]; then
     # with `python3 -V`, and nothing above the last-save check needs one.
     source "$_HOOK_DIR/lib-slug.sh"
     # bootstrap-dirs.sh's last act (diagnostics go to hook-errors.log, not the user),
-    # and quiet when that log cannot be opened (#1157): fd 2 is parked on /dev/null
-    # first, then a `command exec` append that is allowed to fail -- see there.
-    if [ -d "$REMEMBER_DIR/logs" ]; then exec 2>/dev/null; command exec 2>> "$REMEMBER_DIR/logs/hook-errors.log" || :; fi
+    # and quiet when that log cannot be opened (#1157): probe it, redirect only if it
+    # opens, else park fd 2 on /dev/null -- see bootstrap-dirs.sh (not `command exec`).
+    if [ -d "$REMEMBER_DIR/logs" ]; then if { : >> "$REMEMBER_DIR/logs/hook-errors.log"; } 2>/dev/null; then exec 2>> "$REMEMBER_DIR/logs/hook-errors.log" || exec 2>/dev/null; else exec 2>/dev/null; fi; fi
     # Nothing to dispatch: the gate above only let us in here because no
     # executable listener is installed.
     dispatch() { :; }
