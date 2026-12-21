@@ -406,7 +406,15 @@ if [ -d "$REMEMBER_DIR/logs" ]; then
         printf 'remember: %s, so stderr is NOT being redirected to %s -- point BASH_XTRACEFD at its own fd to get both (#690)\n' \
             "$_remember_bd_keep_fd2" "$REMEMBER_DIR/logs/hook-errors.log" >&2
     else
-        exec 2>> "$REMEMBER_DIR/logs/hook-errors.log"
+        # An unopenable log (path became a directory, a cloud-synced folder
+        # mid-sync, ENOSPC, permissions) must not turn into a "hook failed" on
+        # the user's screen (#1157): fd 2 is parked on /dev/null FIRST, so the
+        # shell's own "cannot open" message has nowhere to land, and `command`
+        # strips exec's special-builtin standing so the failure is a status to
+        # swallow rather than an abort. On success the append replaces fd 2; on
+        # failure fd 2 simply stays on /dev/null and the hook carries on quietly.
+        exec 2>/dev/null
+        command exec 2>> "$REMEMBER_DIR/logs/hook-errors.log" || :
     fi
     unset _remember_bd_keep_fd2
 fi
