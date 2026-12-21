@@ -89,16 +89,16 @@ def _assert_quiet(result, *, stdout_empty=True):
 
 
 FAST_PATH_MARK = "fastpath-probe-1157"
-BOOTSTRAP_MARK = "bootstrap.marker"
 
 
 def _instrumented_plugin(tmp_path: Path) -> Path:
-    """A plugin root whose scripts/ is a copy with two probes added.
+    """A plugin root whose scripts/ is a copy with one probe added.
 
-    * post-tool-hook.sh prints FAST_PATH_MARK on stderr right after the fast
-      path's log redirect -- a line that can only exist if the fast branch ran.
-    * bootstrap-dirs.sh touches a marker file -- present only if the slow chain
-      (which sources bootstrap) ran. Every other top-level entry is symlinked.
+    post-tool-hook.sh prints FAST_PATH_MARK on stderr right after the fast
+    path's log redirect -- a line that can only exist if the fast branch ran.
+    It lives in the hook itself, so it survives the compiled build (#900),
+    which inlines bootstrap-dirs.sh and would never source an edited copy of
+    it. Every other top-level entry is symlinked.
     """
     root = tmp_path / "plugin"
     root.mkdir()
@@ -115,12 +115,6 @@ def _instrumented_plugin(tmp_path: Path) -> Path:
         text.replace(anchor, "    echo " + FAST_PATH_MARK + " " + TO_STDERR + chr(10) + anchor),
         encoding="utf-8",
     )
-    boot = root / "scripts" / "bootstrap-dirs.sh"
-    boot.write_text(
-        boot.read_text(encoding="utf-8")
-        + chr(10) + ": > " + chr(34) + "${TMPDIR:-/tmp}/" + BOOTSTRAP_MARK + chr(34) + chr(10),
-        encoding="utf-8",
-    )
     return root
 
 
@@ -133,7 +127,7 @@ def _fast_env(tmp_path: Path):
     env.pop("REMEMBER_DIR")
     env.pop("_LIB_MEMORY_DIR_LOADED")
     hook = plugin / "scripts" / "post-tool-hook.sh"
-    return env, remember, hook, tmpdir / BOOTSTRAP_MARK
+    return env, remember, hook
 
 
 def _run_hook(hook: Path, env):
@@ -144,27 +138,31 @@ def _run_hook(hook: Path, env):
 
 
 def test_fast_path_survives_unopenable_log(tmp_path):
-    env, remember, hook, marker = _fast_env(tmp_path)
+    env, remember, hook = _fast_env(tmp_path)
+    log = remember / "logs" / "hook-errors.log"
     # Run 1 resolves paths and publishes the env cache; run 2 takes the fast path.
     first = _run_hook(hook, env)
     assert first.returncode == 0, first.stderr
-    assert marker.exists(), "run 1 never took the slow chain, so the cache was not primed"
-    marker.unlink()
     _block_log(remember)
     second = _run_hook(hook, env)
     _assert_quiet(second)
-    assert not marker.exists(), "run 2 sourced bootstrap: it was not the fast path"
     assert FAST_PATH_MARK not in second.stderr, second.stderr
+    # Proof that run 2 WAS the fast path, holding for the source hooks and the
+    # compiled build alike (the compiled leg inlines bootstrap-dirs.sh, so a
+    # probe there never runs): once the log is openable again, the same cache
+    # state emits the fast-path-only probe line into it.
+    log.rmdir()
+    third = _run_hook(hook, env)
+    assert third.returncode == 0, third.stderr
+    assert FAST_PATH_MARK in log.read_text(encoding="utf-8"), (third.stderr,)
 
 
 def test_positive_control_fast_path_stderr_lands_in_writable_log(tmp_path):
     """The fast path's own redirect still works: its probe line goes to the log."""
-    env, remember, hook, marker = _fast_env(tmp_path)
+    env, remember, hook = _fast_env(tmp_path)
     assert _run_hook(hook, env).returncode == 0
-    marker.unlink()
     log = remember / "logs" / "hook-errors.log"
     second = _run_hook(hook, env)
-    assert not marker.exists(), "run 2 was not the fast path"
     assert FAST_PATH_MARK in log.read_text(encoding="utf-8"), (second.stderr, log.read_text())
     assert FAST_PATH_MARK not in second.stderr
 
