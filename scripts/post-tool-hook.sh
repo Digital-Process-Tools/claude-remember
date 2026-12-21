@@ -824,6 +824,25 @@ if [ -d "$REMEMBER_DIR/tmp/capture-alive.d" ] \
     else
         : > "$REMEMBER_DIR/tmp/capture-alive.d/$SESSION_ID" 2>/dev/null || true
     fi
+    # #1159: a RESUMED session (an Agent SDK client resuming `<A>`) keeps
+    # appending to the ORIGINAL transcript `<A>.jsonl` while stdin carries a NEW
+    # session id `<B>`. The marker above is then named `<B>`, but SessionStart's
+    # capture-gap check derives the previous session's id from the transcript
+    # FILENAME (`<A>`) -- so `capture_was_seen "<A>"` failed and a healthy,
+    # fully-captured session was reported as "not captured live". Also mark the
+    # basename of the transcript this call actually serviced, when it differs.
+    # Written here (builtins only: parameter expansion, `[`, a redirect) rather
+    # than found at SessionStart by scanning the transcript, which can be
+    # hundreds of MB. It vouches only for a file this hook was handed, so a
+    # sibling transcript whose hooks never ran still gets no marker.
+    _CA_BASE="${TRANSCRIPT##*[/\\]}"
+    _CA_BASE="${_CA_BASE%.jsonl}"
+    if [ "$_CA_BASE" != "$SESSION_ID" ] \
+        && [ -n "$_CA_BASE" ] \
+        && [ -n "${_CA_BASE#.}" ] && [ -n "${_CA_BASE#..}" ] \
+        && [[ "$_CA_BASE" != *[!A-Za-z0-9._-]* ]]; then
+        : > "$REMEMBER_DIR/tmp/capture-alive.d/$_CA_BASE" 2>/dev/null || true
+    fi
 fi
 # `read`, not `cat` (#230), to decide whether the atomic tmp+mv rewrite
 # below is even needed. The overwhelming majority of tool calls happen
