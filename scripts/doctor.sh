@@ -1050,7 +1050,14 @@ echo ""
 # ── 6. Recent errors ─────────────────────────────────────────────────────────
 echo "-- Recent errors --"
 _ERR_LOG="$REMEMBER_DIR/logs/hook-errors.log"
-if [ -s "$_ERR_LOG" ]; then
+# #1157: every hook now swallows a failed open of this log (stderr goes to
+# /dev/null rather than a "hook failed" in front of the user), so a log that
+# cannot be opened must be reported HERE or it reads as "no errors".
+if [ -e "$_ERR_LOG" ] && { [ ! -f "$_ERR_LOG" ] || [ ! -w "$_ERR_LOG" ]; }; then
+    echo "WARN $_ERR_LOG exists but is not a writable regular file -- hooks cannot record their errors, so this section cannot tell you they are clean. Remove or repair it."
+elif [ -d "$REMEMBER_DIR/logs" ] && [ ! -w "$REMEMBER_DIR/logs" ]; then
+    echo "WARN $REMEMBER_DIR/logs is not writable -- hooks cannot record their errors, so this section cannot tell you they are clean."
+elif [ -s "$_ERR_LOG" ]; then
     echo "WARN $_ERR_LOG is non-empty, last 5 lines:"
     tail -n 5 "$_ERR_LOG" | while IFS= read -r _line; do
         echo "     $_line"
