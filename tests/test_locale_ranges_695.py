@@ -187,8 +187,10 @@ ALLOWLIST: dict[tuple[str, int], str] = {
     # log.sh's config() flattener moved to scripts/cfg_flatten.jq and
     # scripts/cfg_flatten.py, so neither range needs an exemption here.
     # Shifted +4 by #913's two stale-comment fixes above this array (no new
-    # bracket range added -- same pre-existing allowlisted entry).
-    ("scripts/lib-slug.sh", 94):
+    # bracket range added -- same pre-existing allowlisted entry). Shifted
+    # +3 (94->97) by #1156's PYTHONDONTWRITEBYTECODE lines in
+    # _remember_slug_run_python above it (no new range).
+    ("scripts/lib-slug.sh", 97):
         "a member of the _REMEMBER_SLUG_SED array, only ever invoked as "
         "`LC_ALL=C sed`. The locale is forced at the call "
         "site, which this scanner cannot see from the definition; "
@@ -256,7 +258,8 @@ ALLOWLIST: dict[tuple[str, int], str] = {
     ("scripts/session-start-hook.sh", 421): _CASE,
     ("scripts/write-handoff.sh", 103): _CASE,
     ("scripts/doctor.sh", 74): _CASE,
-    ("scripts/lib-slug.sh", 437): _CASE,
+    # Shifted +3 (437->440) by #1156's PYTHONDONTWRITEBYTECODE lines.
+    ("scripts/lib-slug.sh", 440): _CASE,
 }
 
 

@@ -162,7 +162,23 @@ def _apply_sanctioned_divergence(ref_code: str, rel: str) -> str:
 # after REMEMBER_DIR is resolved, not a replacement of existing code --
 # the anchor is the surrounding unchanged lines, substituted to include
 # the new block between them.
+# #1156: lib-slug.sh's _remember_slug_run_python gained a function-scoped
+# "local PYTHONDONTWRITEBYTECODE=1" plus export, so Python never writes
+# __pycache__ into the installed plugin tree. A pure addition at the top of
+# the runner's body; it changes no slug logic and adds no spawn, and the
+# per-tool-call fast path this guard protects is untouched. The old side
+# runs into the next line so it is not a substring of the new side.
 _SANCTIONED_DIVERGENCE: dict = {
+    "scripts/lib-slug.sh": [
+        (
+            """_remember_slug_run_python() {
+    if [ """,
+            """_remember_slug_run_python() {
+    local PYTHONDONTWRITEBYTECODE=1
+    export PYTHONDONTWRITEBYTECODE
+    if [ """,
+        ),
+    ],
     "scripts/lib-memory-dir.sh": [
         (
             r"""export REMEMBER_DIR
