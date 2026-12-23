@@ -68,7 +68,9 @@ of pushing its tag directly, until no reachable release line predates the guard.
    `git ls-remote --tags origin vx.y.z`.
    *Why:* **pushing the tag is what publishes to the directory now.** The tag push starts the
    `release branch` workflow, and that workflow is the only thing that writes `release`. No tag,
-   no directory update, and the tag is no longer only for the releases page.
+   no directory update, and the tag is no longer only for the releases page. To tag without
+   publishing to the directory (a version there is under appeal or review), set
+   `DIRECTORY_PUBLISH_PAUSED` first: see "Pausing directory publishing" below.
    *Why your own credentials:* a tag pushed by another workflow with `GITHUB_TOKEN` does not start
    workflows (GitHub suppresses them to prevent loops). The oss release flow pushes the tag with
    `git push origin <tag>` from the maintainer's checkout, which does start it.
@@ -90,7 +92,8 @@ of pushing its tag directly, until no reachable release line predates the guard.
      in `plugin.json`, and `--strict` makes that a failure (observed 2026-10-02: 2.1.280 fails on
      our `plugin.json` with `privacyPolicyUrl` and `termsOfServiceUrl`, 2.1.287 passes);
    - `publish`, the only job allowed to write: rebuilds the same tree, refuses to push unless it
-     is byte-for-byte the tree `verify` passed, and pushes one commit to `release`.
+     is byte-for-byte the tree `verify` passed, and pushes one commit to `release`. Skipped on a
+     tag push while `DIRECTORY_PUBLISH_PAUSED` is `true` ("Pausing directory publishing" below).
    *Why two jobs:* the smoke test runs the plugin's own hooks, so it never holds a token that can
    push.
 
@@ -434,6 +437,42 @@ tagging:
 **The branch the portal tracks cannot change while the plugin is under review** (see "The portal's
 text on saving" above), so `release-preview` is a scratch branch for this check alone, never the
 one the "Tracked branch or tag" field points at.
+
+## Pausing directory publishing
+
+Any new commit on `release` replaces the version the directory has in front of a reviewer. While
+a version is under an appeal, or held for a review you do not want restarted, the next tag push
+would void it. Marketplace users (who follow `main` and the GitHub release) still need new
+versions in the meantime. So the publish step has a switch, the repository variable
+`DIRECTORY_PUBLISH_PAUSED`:
+
+```bash
+gh variable set DIRECTORY_PUBLISH_PAUSED --body true   # pause: tag pushes stop updating release
+gh variable delete DIRECTORY_PUBLISH_PAUSED            # resume: tag pushes publish again
+```
+
+While it is `true`, a tag push still runs `verify` (build, file-rule check, `claude plugin
+validate`, hook smoke), so the run still proves the tree is publishable. Then it skips `publish`:
+`release` is not touched. The skip is loud. The run gets a `::notice::` annotation and a "Directory
+publishing paused" section in its summary, both naming the command to publish that tag later.
+Every other release step (version bump, tag, GitHub release) goes on as usual.
+
+When the appeal or review is over, publish the tag you held back:
+
+```bash
+gh workflow run release-branch.yml -f ref=vX.Y.Z
+```
+
+A manual run ignores the variable. That is the deliberate "publish now" path, so it works
+whether or not the variable is still set. If several tags were held back, publish only the
+newest: the version guard refuses anything that does not move `release` forward. Then delete the
+variable so later tags publish on their own.
+
+**The switch only works for tags whose commit already has it.** A tag-push run executes
+`release-branch.yml` as it is at the tagged commit (#892, above), so a tag cut from a commit
+before this change publishes whatever the variable says. Check that the release commit has the
+`DIRECTORY_PUBLISH_PAUSED` gate in `.github/workflows/release-branch.yml` before you tag. An unset
+variable reads as empty, so the default is to publish.
 
 ## When the workflow fails
 
