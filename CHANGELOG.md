@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-24 — Quieter errors, no more false "not captured" notices
+
+### Fixed
+
+- Fixed #1159: Remember no longer tells you "your previous session was not captured live" after you resume a session. The session was saved fine; the notice just looked for it under the wrong name. A resumed session now counts as captured, so the warning only shows up when something was really missed. Thank you to @blurxy for the report, and for tracking down the cause.
+
+- Fixed #1157: a stray problem with Remember's error log file (for example a cloud-synced folder that was mid-sync, a full disk, or a folder sitting where the file should be) used to show up as a scary "hook failed" message, even though nothing was actually wrong with your work. Remember now just carries on quietly, and `/remember:doctor` tells you under "Recent errors" when the log file cannot be written, so a real problem is still easy to spot. Thank you to @ammbot for the report.
+
+- Remember no longer leaves little cache folders (`__pycache__`) inside its own installed files, which keeps the install clean and unchanged between updates. Thank you to @13steinj for this fix (#1156).
+
 ## [0.47.0] - 2026-12-05 — Windows background saves get quieter, and saved notes follow your language
 
 ### Changed
@@ -5096,7 +5106,8 @@ Fixes [#9](https://github.com/Digital-Process-Tools/claude-remember/issues/9), a
 
 ## [0.1.0] — Initial release
 
-[Unreleased]: https://github.com/Digital-Process-Tools/claude-remember/compare/v0.47.0...HEAD
+[Unreleased]: https://github.com/Digital-Process-Tools/claude-remember/compare/v0.48.0...HEAD
+[0.48.0]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.48.0
 [0.47.0]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.47.0
 [0.46.0]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.46.0
 [0.45.1]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.45.1
