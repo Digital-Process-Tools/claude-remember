@@ -825,6 +825,31 @@ if [ -d "$REMEMBER_DIR/tmp/capture-alive.d" ] \
         : > "$REMEMBER_DIR/tmp/capture-alive.d/$SESSION_ID" 2>/dev/null || true
     fi
 fi
+# #1159: a resumed session keeps appending to its ORIGINAL transcript A.jsonl
+# while stdin carries a NEW session id B; the capture-gap check names the
+# previous session after the transcript FILENAME, so also record that basename.
+# A SEPARATE directory, NOT capture-alive.d: that one is also the #1046
+# recovery guard's evidence that this store captured an id. This marker says
+# PostToolUse ran, not that A was saved, so it must not change recovery: only
+# the capture-gap NOTICE reads it.
+# Only a UUID-shaped basename counts (8-4-4-4-12 hex, byte-wise under local
+# LC_ALL=C). That excludes a Codex rollout-date-uuid name, which never equals a
+# session id and would only churn the pruning cap, and it works for any path
+# form (native Windows, cygpath, symlinked) as no directory is compared.
+_remember_mark_transcript_alive() {
+    local LC_ALL=C
+    local _b="${1##*[/\\]}"
+    _b="${_b%.jsonl}"
+    [ -n "$_b" ] && [ "$_b" != "$2" ] || return 0
+    local _uuid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    [[ "$_b" =~ $_uuid ]] || return 0
+    [ -d "$REMEMBER_DIR/tmp/capture-alive-transcript.d" ] \
+        || { ! _remember_dir_is_unsafe \
+            && mkdir -p "$REMEMBER_DIR/tmp/capture-alive-transcript.d" 2>/dev/null; } \
+        || return 0
+    : > "$REMEMBER_DIR/tmp/capture-alive-transcript.d/$_b" 2>/dev/null || true
+}
+_remember_mark_transcript_alive "$TRANSCRIPT" "$SESSION_ID"
 # `read`, not `cat` (#230), to decide whether the atomic tmp+mv rewrite
 # below is even needed. The overwhelming majority of tool calls happen
 # inside the same session as the one before them (#1011): capture-alive

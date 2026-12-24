@@ -251,8 +251,11 @@ ALLOWLIST: dict[tuple[str, int], str] = {
     # its only bracket patterns are digit classes, which this scanner skips.
     # Shifted +7 again (1075->1082, 1193->1200) by #920's unsafe-dir guard
     # comments added earlier in this file.
-    ("scripts/post-tool-hook.sh", 1082): _CASE,
-    ("scripts/post-tool-hook.sh", 1200): _CASE,
+    # #1159: _remember_mark_transcript_alive() (UUID-shape regex, covered by
+    # its own `local LC_ALL=C`, so it needs no entry) shifted these two by +25
+    # (1082->1107, 1200->1225).
+    ("scripts/post-tool-hook.sh", 1107): _CASE,
+    ("scripts/post-tool-hook.sh", 1225): _CASE,
     ("scripts/session-end-hook.sh", 196): _CASE,
     ("scripts/session-end-hook.sh", 204): _CASE,
     ("scripts/session-start-hook.sh", 421): _CASE,

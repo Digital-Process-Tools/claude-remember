@@ -1437,6 +1437,10 @@ fi
 # the wording says so.
 CAPTURE_ALIVE="$REMEMBER_DIR/tmp/capture-alive"
 CAPTURE_SEEN_DIR="$REMEMBER_DIR/tmp/capture-alive.d"
+# #1159: transcript-name markers of resumed sessions (see post-tool-hook.sh);
+# kept apart from CAPTURE_SEEN_DIR so recovery never reads them as "this id was
+# captured under its own name".
+CAPTURE_TRANSCRIPT_SEEN_DIR="$REMEMBER_DIR/tmp/capture-alive-transcript.d"
 # #1046 final review: session-start-hook.sh's own per-session roster
 # marker (its own folder, kept separate from CAPTURE_SEEN_DIR above -- see
 # that write site's comment for why) is bounded the same way and by the
@@ -1483,6 +1487,8 @@ capture_was_seen() {
         :
     else
         [ -e "$CAPTURE_SEEN_DIR/$1" ] && return 0
+        # #1159: a resumed session appended to this transcript under a new id.
+        [ -e "$CAPTURE_TRANSCRIPT_SEEN_DIR/$1" ] && return 0
     fi
     # 2. The legacy single slot. Kept as evidence rather than dropped so the
     #    first run after an upgrade — old file present, new store empty — is
@@ -1542,6 +1548,7 @@ _remember_prune_keep_newest() {
 }
 _remember_prune_keep_newest "$CAPTURE_SEEN_DIR" "$CAPTURE_SEEN_KEEP"
 _remember_prune_keep_newest "$SESSION_STARTED_DIR" "$CAPTURE_SEEN_KEEP"
+_remember_prune_keep_newest "$CAPTURE_TRANSCRIPT_SEEN_DIR" "$CAPTURE_SEEN_KEEP"
 
 # PREV_ID and PREV_JSONL were resolved once, above, for this check and for
 # recovery both. Guard against the honest zero-tool session too: a conversation
