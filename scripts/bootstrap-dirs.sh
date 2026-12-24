@@ -406,7 +406,21 @@ if [ -d "$REMEMBER_DIR/logs" ]; then
         printf 'remember: %s, so stderr is NOT being redirected to %s -- point BASH_XTRACEFD at its own fd to get both (#690)\n' \
             "$_remember_bd_keep_fd2" "$REMEMBER_DIR/logs/hook-errors.log" >&2
     else
-        exec 2>> "$REMEMBER_DIR/logs/hook-errors.log"
+        # An unopenable log (path became a directory, a cloud-synced folder
+        # mid-sync, ENOSPC, permissions) must not turn into a "hook failed" on
+        # the user's screen (#1157): the log is PROBED first, with the shell's
+        # own "cannot open" message sent to /dev/null; only a log that opened
+        # gets the real redirect, and an unopenable one parks fd 2 on /dev/null
+        # so the hook carries on quietly. A plain `exec` on purpose: `command
+        # exec` made the whole hook print nothing under macOS bash 3.2 (#1157
+        # review, observed). In the narrow race where the log opens for the
+        # probe and not a moment later, bash prints its one "cannot open" message
+        # on the live fd 2 before the fallback to /dev/null; that is the residue.
+        if { : >> "$REMEMBER_DIR/logs/hook-errors.log"; } 2>/dev/null; then
+            exec 2>> "$REMEMBER_DIR/logs/hook-errors.log" || exec 2>/dev/null
+        else
+            exec 2>/dev/null
+        fi
     fi
     unset _remember_bd_keep_fd2
 fi

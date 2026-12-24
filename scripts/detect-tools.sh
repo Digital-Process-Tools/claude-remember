@@ -125,6 +125,10 @@ _REMEMBER_PY_FLOOR_MINOR=9
 # could no longer tell which ones a provably-unresolvable call site might
 # still reach).
 _remember_run_python() {
+    # Keep runtime bytecode out of the installed plugin tree inspected by hosts.
+    # Keep this scoped to the helper and its children, not the caller's shell.
+    local PYTHONDONTWRITEBYTECODE=1
+    export PYTHONDONTWRITEBYTECODE
     if [ "$PYTHON" = python3 ]; then
         python3 "$@"
     elif [ "$PYTHON" = python ]; then
