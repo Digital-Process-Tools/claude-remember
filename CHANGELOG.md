@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.1] - 2026-12-25 — A broken settings file is reported again, and resumed sessions are no longer mistaken for the last one
+
+### Fixed
+
+- Fixed #1161: when you pick a conversation back up, Remember no longer mistakes the conversation you are in right now for "the last one" and tries to rescue it as if it had been left unsaved. That rescue is meant for a conversation that ended without being saved; it now always goes to that earlier conversation, and leaves the one still in progress alone.
+
+- Fixed: a settings file (`config.json`) with a typo in it was silently ignored, and Remember carried on with its default settings without telling you (#1162). This happened for your own settings file in your home folder and for a project's settings file, on every computer, and on a Mac even more often, because the `jq` tool built into macOS 15 reports success when it cannot read a file. Remember now shows a warning that names the file it could not read and says the default settings are in use, so you know which file to fix. Settings files that are fine read exactly as before, with no warning.
+
 ## [0.48.0] - 2026-12-24 — Quieter errors, no more false "not captured" notices
 
 ### Fixed
@@ -5106,7 +5114,8 @@ Fixes [#9](https://github.com/Digital-Process-Tools/claude-remember/issues/9), a
 
 ## [0.1.0] — Initial release
 
-[Unreleased]: https://github.com/Digital-Process-Tools/claude-remember/compare/v0.48.0...HEAD
+[Unreleased]: https://github.com/Digital-Process-Tools/claude-remember/compare/v0.48.1...HEAD
+[0.48.1]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.48.1
 [0.48.0]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.48.0
 [0.47.0]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.47.0
 [0.46.0]: https://github.com/Digital-Process-Tools/claude-remember/releases/tag/v0.46.0
