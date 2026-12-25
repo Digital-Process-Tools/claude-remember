@@ -805,16 +805,19 @@ def _apple_jq_shim(tmp_path) -> Path:
         pytest.skip("no jq on PATH")
     shim_dir = tmp_path / "applejq-shim"
     shim_dir.mkdir()
-    err = _bash_path(shim_dir / "last.err")
     # newline="": a CRLF shebang is a broken interpreter under Git Bash
-    # (tests/spawn_counting.py records the #669 observation).
+    # (tests/spawn_counting.py records the #669 observation). Stderr is
+    # captured per call into a variable, never a shared file: several jq
+    # calls in one hook chain must not read each other's errors.
     with open(shim_dir / "jq", "w", encoding="utf-8", newline="") as f:
         f.write(
             "#!/bin/bash\n"
-            f'"{Path(real).as_posix()}" "$@" 2>"{err}"\n'
+            "exec 3>&1\n"
+            f'err=$("{Path(real).as_posix()}" "$@" 2>&1 >&3)\n'
             "rc=$?\n"
-            f'cat "{err}" >&2\n'
-            f'if grep -q "^jq: parse error" "{err}"; then exit 0; fi\n'
+            "exec 3>&-\n"
+            '[ -n "$err" ] && echo "$err" >&2\n'
+            'if grep -q "^jq: parse error" <<< "$err"; then exit 0; fi\n'
             "exit $rc\n"
         )
     os.chmod(shim_dir / "jq", 0o755)
@@ -977,6 +980,67 @@ class TestConfigIsReadInOnePass:
         if reported:
             assert "could not read" in result.stderr, result.stderr
         else:
+            assert result.stderr.strip() == "", result.stderr
+
+    @pytest.mark.parametrize("which_jq", ["real", "apple-shim"])
+    @pytest.mark.parametrize("broken", [True, False], ids=["broken-is-warned", "valid-wins-quietly"])
+    def test_a_broken_user_config_is_reported_end_to_end(self, tmp_path, which_jq, broken):
+        """The flow a user actually hits (#1162 review): a typo in the
+        user-global .remember/config.json under HOME. The jq layer merge
+        fails, falls back to the bundled config, and log.sh then reads a
+        perfectly valid bundled file -- so nothing downstream can see the
+        problem. The merge fallback itself must say so, naming the file. On
+        any jq, not just Apple's. Positive control: a valid user config wins
+        over the bundled value, quietly."""
+        if not shutil.which("jq"):
+            pytest.skip("no jq on PATH -- the jq-free merge warns on its own (#815)")
+        env_extra = {}
+        if which_jq == "apple-shim":
+            shim_dir = _apple_jq_shim(tmp_path)
+            env_extra["PATH"] = str(shim_dir) + os.pathsep + os.environ["PATH"]
+        user = tmp_path / "home" / ".remember"
+        user.mkdir(parents=True)
+        good = json.dumps({"model": "opus"})
+        text = _TRUNCATED_CONFIG.replace("sonnet", "opus") if broken else good
+        (user / "config.json").write_text(text, encoding="utf-8")
+        result = _run_config_calls(
+            tmp_path,
+            bundled=json.dumps({"model": "sonnet"}),
+            project=None,
+            calls="config '.model' 'haiku'\n",
+            env_extra=env_extra,
+        )
+        assert result.returncode == 0, result.stderr
+        if broken:
+            assert result.stdout.strip() == "sonnet"
+            assert ".remember/config.json" in result.stderr, (
+                "a broken user config was ignored without a word, so its "
+                f"settings silently never applied: stderr={result.stderr!r}")
+        else:
+            assert result.stdout.strip() == "opus"
+            assert result.stderr.strip() == "", result.stderr
+
+    @pytest.mark.parametrize("empty", [True, False], ids=["empty-is-reported", "valid-loads"])
+    def test_an_empty_merged_config_is_reported(self, tmp_path, empty):
+        """A 0-byte merged config used to load as "no keys", silently, and
+        that empty result was cached. It is not a JSON document, so it takes
+        the same "could not read" path a broken one does. Control: a valid
+        file swapped in the same way still loads, quietly."""
+        cfg = tmp_path / "swapped.json"
+        cfg.write_text("" if empty else json.dumps({"model": "opus"}), encoding="utf-8")
+        swap = "REMEMBER_CONFIG=" + shlex.quote(_bash_path(cfg))
+        result = _run_config_calls(
+            tmp_path,
+            bundled=json.dumps({"model": "sonnet"}),
+            project=None,
+            calls=swap + "\n_config_load\nconfig '.model' 'haiku'\n",
+        )
+        assert result.returncode == 0, result.stderr
+        if empty:
+            assert result.stdout.strip() == "haiku"
+            assert "could not read" in result.stderr, result.stderr
+        else:
+            assert result.stdout.strip() == "opus"
             assert result.stderr.strip() == "", result.stderr
 
     def test_an_absent_key_is_not_reported_as_a_failed_read(self, tmp_path):

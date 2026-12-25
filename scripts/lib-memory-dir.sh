@@ -581,11 +581,14 @@ elif [ "${#_cfg_sources[@]}" -gt 0 ] && command -v jq >/dev/null 2>&1; then
     # the user at all. This design uses NOTHING that was not already
     # proven, on every CI platform, before #740 ever touched this file:
     # the untrusted project layer is sanitized in a SEPARATE, plain call
-    # (`jq -c 'del(.haiku)' "$_project_cfg"`, no `-s`, no `-n`, no
+    # (`jq -n -c 'inputs | del(.haiku)' "$_project_cfg"`, no `-s`, no
     # `--slurpfile`, no `/dev/null` placeholder, no path comparison of any
     # kind) into its own temp file, applying `del(.haiku)` to every
-    # top-level JSON value the untrusted file contains -- jq's ordinary
-    # (non-slurp) mode already treats each one as a separate input, so
+    # top-level JSON value the untrusted file contains -- `inputs` yields
+    # each one as a separate value, exactly as jq's ordinary (non-slurp)
+    # mode did before #1162 added `-n`/`inputs` (so a parse error fails the
+    # call even on macOS's own jq). That #1162 form's evidence on Windows
+    # jq.exe is CI's windows-latest legs, not a local run; and so
     # this handles a multi-document project config the same way #740's
     # first fix did, and an empty file the same way its second fix did,
     # without either design's own platform-dependent moving part. Once
@@ -659,15 +662,31 @@ elif [ "${#_cfg_sources[@]}" -gt 0 ] && command -v jq >/dev/null 2>&1; then
         echo '{}' > "$_merged_cfg"
     else
         jq -s 'reduce .[] as $x ({}; getpath([]) * $x) | with_entries(select(.key | startswith("_") | not))' "${_jq_merge_sources[@]}" > "$_merged_cfg" 2>/dev/null \
-            || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
-        # #1162: the exit code above is not enough on its own. macOS 15's
-        # own /usr/bin/jq (jq-1.6-159-apple) exits 0 when a file does not
-        # parse and writes nothing, and an EMPTY merged config then read as
-        # a valid one with no keys -- a broken layer, never reported. A
-        # merge that worked always writes at least {}, so an empty result
-        # can only be a failed one: same fallback as a non-zero exit.
-        # A builtin test, so no extra process on the path that worked.
-        [ -s "$_merged_cfg" ] || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+            || : > "$_merged_cfg"
+        # #1162: a failed merge, and an EMPTY one. macOS 15's own
+        # /usr/bin/jq (jq-1.6-159-apple) exits 0 when a file does not parse
+        # and writes nothing; a merge that worked always writes at least {},
+        # so empty can only mean failed. Either way the bundled config is
+        # copied in -- and that used to happen in silence: log.sh then reads
+        # a valid bundled file, so a typo in the user-global or a trusted
+        # project config was never reported anywhere. Say so, naming each
+        # layer that does not parse. The per-layer probe runs only here, on
+        # the failure path; the path that worked pays one builtin test.
+        if [ ! -s "$_merged_cfg" ]; then
+            _lmd_bad=""
+            for _lmd_src in "${_jq_merge_sources[@]}"; do
+                jq -n 'inputs' "$_lmd_src" > /dev/null 2>&1 && continue
+                [ "$_lmd_src" = "$_project_sanitized_tmp" ] && _lmd_src="$_project_cfg"
+                _lmd_bad="${_lmd_bad:+$_lmd_bad, }$_lmd_src"
+            done
+            if [ -n "$_lmd_bad" ]; then
+                _lmd_warn "config file(s) not valid JSON, so none of your settings were applied and the bundled defaults are in use: $_lmd_bad"
+            else
+                _lmd_warn "merging the config layers failed, so the bundled defaults are in use"
+            fi
+            cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+            unset _lmd_bad _lmd_src
+        fi
     fi
     [ -n "$_project_sanitized_tmp" ] && rm -f "$_project_sanitized_tmp"
 elif [ "${#_cfg_sources[@]}" -gt 0 ]; then

@@ -211,8 +211,22 @@ _set_store_root""",
         (
             r"""            || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
     fi""",
-            r"""            || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
-        [ -s "$_merged_cfg" ] || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+            r"""            || : > "$_merged_cfg"
+        if [ ! -s "$_merged_cfg" ]; then
+            _lmd_bad=""
+            for _lmd_src in "${_jq_merge_sources[@]}"; do
+                jq -n 'inputs' "$_lmd_src" > /dev/null 2>&1 && continue
+                [ "$_lmd_src" = "$_project_sanitized_tmp" ] && _lmd_src="$_project_cfg"
+                _lmd_bad="${_lmd_bad:+$_lmd_bad, }$_lmd_src"
+            done
+            if [ -n "$_lmd_bad" ]; then
+                _lmd_warn "config file(s) not valid JSON, so none of your settings were applied and the bundled defaults are in use: $_lmd_bad"
+            else
+                _lmd_warn "merging the config layers failed, so the bundled defaults are in use"
+            fi
+            cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+            unset _lmd_bad _lmd_src
+        fi
     fi""",
         ),
     ],

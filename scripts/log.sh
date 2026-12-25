@@ -680,6 +680,16 @@ _config_load() {
         return 0
     fi
 
+    # #1162: a 0-byte config is not a JSON document. It used to flatten to
+    # "no keys", silently, and that empty table was then cached. Same report
+    # and same per-key fallback as a file that does not parse. A builtin
+    # test, before the cache, so nothing empty is ever published.
+    if [ ! -s "$REMEMBER_CONFIG" ]; then
+        echo "remember: could not read ${REMEMBER_CONFIG} -- it is empty, not valid JSON; falling back to per-key reads" >&2
+        _REMEMBER_CFG_STATE="fallback"
+        return 0
+    fi
+
     if _remember_cfg_flatten_cache_load; then
         _REMEMBER_CFG_STATE="ok"
         return 0
