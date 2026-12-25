@@ -578,14 +578,19 @@ elif [ "${#_cfg_sources[@]}" -gt 0 ] && command -v jq >/dev/null 2>&1; then
     # `--slurpfile` invocation itself erroring under a native jq.exe, and
     # the `|| cp "$_bundled_cfg" ...` fallback silently dropped EVERY
     # layer, project AND trusted user-global, with no error surfaced to
-    # the user at all. This design uses NOTHING that was not already
-    # proven, on every CI platform, before #740 ever touched this file:
+    # the user at all. As #744 landed, this design used NOTHING that was
+    # not already proven, on every CI platform, before #740 ever touched
+    # this file. That claim covers the #744 form (plain `jq -c`), not the
+    # #1162 `-n`/`inputs` form below, whose Windows evidence is CI's alone:
     # the untrusted project layer is sanitized in a SEPARATE, plain call
-    # (`jq -c 'del(.haiku)' "$_project_cfg"`, no `-s`, no `-n`, no
+    # (`jq -n -c 'inputs | del(.haiku)' "$_project_cfg"`, no `-s`, no
     # `--slurpfile`, no `/dev/null` placeholder, no path comparison of any
     # kind) into its own temp file, applying `del(.haiku)` to every
-    # top-level JSON value the untrusted file contains -- jq's ordinary
-    # (non-slurp) mode already treats each one as a separate input, so
+    # top-level JSON value the untrusted file contains -- `inputs` yields
+    # each one as a separate value, exactly as jq's ordinary (non-slurp)
+    # mode did before #1162 added `-n`/`inputs` (so a parse error fails the
+    # call even on macOS's own jq). That #1162 form's evidence on Windows
+    # jq.exe is CI's windows-latest legs, not a local run; and so
     # this handles a multi-document project config the same way #740's
     # first fix did, and an empty file the same way its second fix did,
     # without either design's own platform-dependent moving part. Once
@@ -614,7 +619,12 @@ elif [ "${#_cfg_sources[@]}" -gt 0 ] && command -v jq >/dev/null 2>&1; then
     if [ -f "$_project_cfg" ]; then
         if [ "$_strip_project_haiku" = "true" ]; then
             _project_sanitized_tmp=$(mktemp "${SYS_TMPDIR}/remember-config-sanitized-XXXXXX" 2>/dev/null) || _project_sanitized_tmp=""
-            if [ -n "$_project_sanitized_tmp" ] && jq -c "del($_project_del_filter)" "$_project_cfg" > "$_project_sanitized_tmp" 2>/dev/null; then
+            # #1162: `-n` and `inputs`, so a project config that does not
+            # parse fails this call even on macOS's own /usr/bin/jq, which
+            # exits 0 when its implicit input does not parse -- the layer
+            # was then dropped with no #748 warning. One output per document,
+            # exactly as the implicit input gave.
+            if [ -n "$_project_sanitized_tmp" ] && jq -n -c "inputs | del($_project_del_filter)" "$_project_cfg" > "$_project_sanitized_tmp" 2>/dev/null; then
                 _jq_merge_sources+=("$_project_sanitized_tmp")
             else
                 # Sanitizing failed (mktemp, an unreadable project file, or
@@ -654,7 +664,31 @@ elif [ "${#_cfg_sources[@]}" -gt 0 ] && command -v jq >/dev/null 2>&1; then
         echo '{}' > "$_merged_cfg"
     else
         jq -s 'reduce .[] as $x ({}; getpath([]) * $x) | with_entries(select(.key | startswith("_") | not))' "${_jq_merge_sources[@]}" > "$_merged_cfg" 2>/dev/null \
-            || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+            || : > "$_merged_cfg"
+        # #1162: a failed merge, and an EMPTY one. macOS 15's own
+        # /usr/bin/jq (jq-1.6-159-apple) exits 0 when a file does not parse
+        # and writes nothing; a merge that worked always writes at least {},
+        # so empty can only mean failed. Either way the bundled config is
+        # copied in -- and that used to happen in silence: log.sh then reads
+        # a valid bundled file, so a typo in the user-global or a trusted
+        # project config was never reported anywhere. Say so, naming each
+        # layer that does not parse. The per-layer probe runs only here, on
+        # the failure path; the path that worked pays one builtin test.
+        if [ ! -s "$_merged_cfg" ]; then
+            _lmd_bad=""
+            for _lmd_src in "${_jq_merge_sources[@]}"; do
+                jq -n 'inputs' "$_lmd_src" > /dev/null 2>&1 && continue
+                [ "$_lmd_src" = "$_project_sanitized_tmp" ] && _lmd_src="$_project_cfg"
+                _lmd_bad="${_lmd_bad:+$_lmd_bad, }$_lmd_src"
+            done
+            if [ -n "$_lmd_bad" ]; then
+                _lmd_warn "config file(s) not valid JSON, so none of your settings were applied and the bundled defaults are in use: $_lmd_bad"
+            else
+                _lmd_warn "merging the config layers failed, so the bundled defaults are in use"
+            fi
+            cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+            unset _lmd_bad _lmd_src
+        fi
     fi
     [ -n "$_project_sanitized_tmp" ] && rm -f "$_project_sanitized_tmp"
 elif [ "${#_cfg_sources[@]}" -gt 0 ]; then

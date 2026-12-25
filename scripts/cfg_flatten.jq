@@ -1,5 +1,12 @@
 def okname: test("\\A[A-Za-z0-9_]+\\z");
-. as $doc
+# #1162: run with `jq -n`, and read the document through `inputs`, never as the
+# implicit input. macOS 15's own /usr/bin/jq (jq-1.6-159-apple) exits 0 when the
+# file it was handed does not parse, so a broken config.json read as an empty,
+# valid one. A parse error met inside `inputs` is a program error instead, and
+# that exits 5 on every jq this was measured on (1.6-apple, 1.8.1). One run of
+# the rest per document, with `.` bound to it exactly as the implicit input was.
+inputs
+| . as $doc
 | [paths(type != "object")
    | select(all(.[]; type == "string"))
    | select(.[0] != "haiku")

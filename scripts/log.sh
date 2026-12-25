@@ -227,7 +227,7 @@ _config_is_private_path() {
 # exactly, arriving inside its own fix. Ask for the type instead.
 #
 # Body moved to scripts/cfg_flatten.jq (#898 round 7), read with
-# `jq -f` at the call site -- see _config_load's own comment there for
+# `jq -n -f` at the call site (-n since #1162) -- see _config_load's own comment there for
 # why (the inline form put jq's root-identity filter, a lone ".", on the
 # very first line of this shipped script, a shape the plugin directory's
 # scanner reads as a possible `.` (source) command).
@@ -680,6 +680,16 @@ _config_load() {
         return 0
     fi
 
+    # #1162: a 0-byte config is not a JSON document. It used to flatten to
+    # "no keys", silently, and that empty table was then cached. Same report
+    # and same per-key fallback as a file that does not parse. A builtin
+    # test, before the cache, so nothing empty is ever published.
+    if [ ! -s "$REMEMBER_CONFIG" ]; then
+        echo "remember: could not read ${REMEMBER_CONFIG} -- it is empty, not valid JSON; falling back to per-key reads" >&2
+        _REMEMBER_CFG_STATE="fallback"
+        return 0
+    fi
+
     if _remember_cfg_flatten_cache_load; then
         _REMEMBER_CFG_STATE="ok"
         return 0
@@ -698,7 +708,10 @@ _config_load() {
         # scripts/cfg_flatten.jq carries the identical program (verified
         # byte-identical output against the old inline form before this
         # landed), so nothing here changes what config_into's callers see.
-        _dump=$(jq -r -f "$_cfg_flatten_dir/cfg_flatten.jq" "$REMEMBER_CONFIG" 2>/dev/null) || _rc=1
+        # #1162: `-n` because the program reads the file through `inputs`, so
+        # a file that does not parse fails the run even on macOS's own jq,
+        # which exits 0 when the implicit input does not parse.
+        _dump=$(jq -n -r -f "$_cfg_flatten_dir/cfg_flatten.jq" "$REMEMBER_CONFIG" 2>/dev/null) || _rc=1
     else
         # Resolves PYTHON on first use (#662); no-op outside lazy mode.
         declare -f _remember_python >/dev/null 2>&1 && _remember_python
