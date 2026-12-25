@@ -105,6 +105,8 @@ def test_session_start_consolidation_uses_hidden_launcher_on_windows(tmp_path):
         "REMEMBER_DIR": str(remember),
         "_LIB_MEMORY_DIR_LOADED": "1",
         "TMPDIR": str(tmp_path),
+        # #1149: these pin the wscript.exe route; PowerShell is the default now.
+        "REMEMBER_DETACH_LAUNCHER": "vbs",
         "PATH": f"{bindir}:{os.environ.get('PATH', '')}",
         "OS": "Windows_NT",
     }
@@ -175,6 +177,8 @@ def test_session_start_returns_promptly_even_when_windows_route_is_slow(tmp_path
         "REMEMBER_DIR": str(remember),
         "_LIB_MEMORY_DIR_LOADED": "1",
         "TMPDIR": str(tmp_path),
+        # #1149: these pin the wscript.exe route; PowerShell is the default now.
+        "REMEMBER_DETACH_LAUNCHER": "vbs",
         "PATH": f"{bindir}:{os.environ.get('PATH', '')}",
         "OS": "Windows_NT",
     }
@@ -221,6 +225,8 @@ def test_session_start_consolidation_uses_nohup_without_windows(tmp_path):
         "REMEMBER_DIR": str(remember),
         "_LIB_MEMORY_DIR_LOADED": "1",
         "TMPDIR": str(tmp_path),
+        # #1149: these pin the wscript.exe route; PowerShell is the default now.
+        "REMEMBER_DETACH_LAUNCHER": "vbs",
         "PATH": f"{bindir}:{os.environ.get('PATH', '')}",
         "OS": "",
     }

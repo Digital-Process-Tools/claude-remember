@@ -63,8 +63,12 @@ _remember_is_windows() {
 # string instead -- never converted -- which lib-detach-pidwrap.sh reads as
 # "skip this step"; no file named nul is created.) Returns 1
 # (do nothing further -- caller falls back to its own nohup line) whenever
-# the hidden route cannot be set up: wscript.exe or cygpath missing, or the
-# shipped VBS/pidwrap assets are not where this file expects them.
+# the hidden route cannot be used: neither launcher is reachable (no
+# powershell.exe and no usable wscript.exe, or REMEMBER_DETACH_LAUNCHER=vbs
+# with wscript.exe unusable), every reachable launcher failed, cygpath is
+# missing, the shipped ps1/VBS/pidwrap assets are not where this file
+# expects them, or a cached "unusable"/"slow" verdict says so (below).
+# Returns 137 when the watchdog killed a launcher.
 #
 # Because the hidden route adds a wscript.exe-then-cmd-level process in
 # front of the real command, bash's own "$!" after launching it is NOT the
@@ -138,7 +142,7 @@ _remember_detach_windows_cache_load() {
     [ "${REMEMBER_DETACH_WIN_CACHE:-1}" = "1" ] || return 1
     local _f="$_REMEMBER_DETACH_WIN_CACHE"
     [ -f "$_f" ] && [ ! -L "$_f" ] && [ -O "$_f" ] && [ -r "$_f" ] || return 1
-    local _line _path="" _verdict="" _ts=""
+    local _line _path="" _verdict="" _ts="" _launcher="-"
     # `[ ]` prefix tests, not a `case` with a catch-all `*)` arm inside this
     # loop (#898 round 7 -- that shape is one the plugin directory's
     # scanner holds a submission on; detect-tools.sh's own cache loader
@@ -152,6 +156,8 @@ _remember_detach_windows_cache_load() {
             _verdict="${_line#*=}"
         elif [ "${_line#CACHE_TS=}" != "$_line" ]; then
             _ts="${_line#*=}"
+        elif [ "${_line#CACHE_LAUNCHER=}" != "$_line" ]; then
+            _launcher="${_line#*=}"
         else
             # Unknown line: not our file, or not our version of it --
             # distrust the whole thing rather than partially validate it.
@@ -162,8 +168,12 @@ _remember_detach_windows_cache_load() {
     # never let a process that genuinely has no PATH short-circuit real
     # detection on that coincidence.
     [ -n "$_path" ] && [ "$_path" = "$PATH" ] || return 1
+    # #1149 review: the verdict was reached under one launcher choice, so it
+    # only holds for that choice -- switching REMEMBER_DETACH_LAUNCHER takes
+    # effect at once. A file with no CACHE_LAUNCHER line predates this key.
+    [ "$_launcher" = "$_REMEMBER_DETACH_LAUNCHER_MODE" ] || return 1
     local _ttl
-    if [ "$_verdict" = "unusable" ]; then
+    if [ "$_verdict" = "unusable" ] || [ "$_verdict" = "psfail" ]; then
         _ttl="$_REMEMBER_DETACH_WIN_CACHE_TTL"
     elif [ "$_verdict" = "slow" ]; then
         _ttl="$_REMEMBER_DETACH_WIN_SLOW_TTL"
@@ -180,16 +190,22 @@ _remember_detach_windows_cache_load() {
     local _now
     _now=$(date +%s 2>/dev/null) || return 1
     (( _now - _ts < _ttl )) || return 1
+    _REMEMBER_DETACH_WIN_VERDICT="$_verdict"
     return 0
 }
 
-_remember_detach_windows_cache_publish_unusable() {
+# _remember_detach_windows_cache_publish VERDICT: "unusable" (CACHE_TTL) or
+# "psfail" (#1149 review: PowerShell failed and VBScript then worked, so
+# later saves skip PowerShell for CACHE_TTL instead of paying for both
+# launchers every time). Every verdict records the launcher choice it was
+# reached under (CACHE_LAUNCHER), which the loader requires to match.
+_remember_detach_windows_cache_publish() {
     [ "${REMEMBER_DETACH_WIN_CACHE:-1}" = "1" ] || return 0
     local _f="$_REMEMBER_DETACH_WIN_CACHE" _t _now
     _now=$(date +%s 2>/dev/null) || return 0
     _t=$(mktemp "${_f}.XXXXXX" 2>/dev/null) || return 0
-    printf '%s=%s\n' CACHE_PATH "$PATH" VERDICT unusable CACHE_TS "$_now" \
-        > "$_t" 2>/dev/null || { rm -f "$_t" 2>/dev/null; return 0; }
+    printf '%s=%s\n' CACHE_PATH "$PATH" VERDICT "$1" CACHE_TS "$_now" \
+        CACHE_LAUNCHER "$_REMEMBER_DETACH_LAUNCHER_MODE" > "$_t" 2>/dev/null || { rm -f "$_t" 2>/dev/null; return 0; }
     mv -f "$_t" "$_f" 2>/dev/null || rm -f "$_t" 2>/dev/null
     return 0
 }
@@ -204,7 +220,7 @@ _remember_detach_windows_cache_publish_slow() {
     _now=$(date +%s 2>/dev/null) || return 0
     _t=$(mktemp "${_f}.XXXXXX" 2>/dev/null) || return 0
     printf '%s=%s\n' CACHE_PATH "$PATH" VERDICT slow CACHE_TS "$_now" \
-        > "$_t" 2>/dev/null || { rm -f "$_t" 2>/dev/null; return 0; }
+        CACHE_LAUNCHER "$_REMEMBER_DETACH_LAUNCHER_MODE" > "$_t" 2>/dev/null || { rm -f "$_t" 2>/dev/null; return 0; }
     mv -f "$_t" "$_f" 2>/dev/null || rm -f "$_t" 2>/dev/null
     return 0
 }
@@ -224,16 +240,37 @@ _remember_detach_windows_cache_publish_slow() {
 # transient sample, but never caching it at all reopens the
 # stall-every-save pathology for a host that is slow on every attempt,
 # not just once).
+#
+# #1149 review: a cached "psfail" verdict does not short-circuit; it only
+# tells the impl to skip PowerShell and go straight to VBScript.
 _remember_detach_windows() {
-    _remember_detach_windows_cache_load && return 1
+    _remember_detach_windows_launcher_mode
+    _REMEMBER_DETACH_SKIP_PS=0
+    _REMEMBER_DETACH_WIN_VERDICT=""
+    if _remember_detach_windows_cache_load; then
+        [ "$_REMEMBER_DETACH_WIN_VERDICT" = "psfail" ] || return 1
+        _REMEMBER_DETACH_SKIP_PS=1
+    fi
     _remember_detach_windows_impl "$@"
     local _rc=$?
     if [ "$_rc" -eq 137 ]; then
         _remember_detach_windows_cache_publish_slow
     elif [ "$_rc" -ne 0 ]; then
-        _remember_detach_windows_cache_publish_unusable
+        _remember_detach_windows_cache_publish unusable
     fi
     return "$_rc"
+}
+
+# _remember_detach_windows_launcher_mode: sets _REMEMBER_DETACH_LAUNCHER_MODE
+# to "vbs" when REMEMBER_DETACH_LAUNCHER asks for VBScript only (vbs or
+# vbscript, any letter case), else "default". Glob match only: bash 3.2
+# has no lowercasing expansion, and #898 rules out a case statement.
+_remember_detach_windows_launcher_mode() {
+    local _l="${REMEMBER_DETACH_LAUNCHER:-}"
+    _REMEMBER_DETACH_LAUNCHER_MODE=default
+    if [[ "$_l" == [Vv][Bb][Ss] ]] || [[ "$_l" == [Vv][Bb][Ss][Cc][Rr][Ii][Pp][Tt] ]]; then
+        _REMEMBER_DETACH_LAUNCHER_MODE=vbs
+    fi
 }
 
 # _remember_detach_windows_wsh_disabled: true when Windows Script Host
@@ -339,17 +376,18 @@ _remember_detach_windows_impl() {
     # reporter OBSERVED no console window and no Event 4096 on this route
     # (Windows 11, ~82 h, 330 launches). VBScript, the route #1002 was built
     # on, is the fallback when PowerShell is missing or its launch fails.
-    # REMEMBER_DETACH_LAUNCHER: "vbs" or "vbscript" = VBScript only (the
-    # opt-back); anything else or unset = PowerShell first, then VBScript.
-    local launcher="${REMEMBER_DETACH_LAUNCHER:-}"
-    [ "$launcher" = "vbscript" ] && launcher="vbs"
+    # REMEMBER_DETACH_LAUNCHER: "vbs" or "vbscript", any letter case =
+    # VBScript only (the opt-back); anything else or unset = PowerShell
+    # first, then VBScript. A cached "psfail" verdict (see the wrapper)
+    # skips PowerShell for an hour on a host where it keeps failing.
+    local launcher="${_REMEMBER_DETACH_LAUNCHER_MODE:-default}"
     local have_vbs=0 have_ps=0
     if [ -f "$vbs" ] && command -v wscript.exe >/dev/null 2>&1 \
         && ! _remember_detach_windows_wsh_disabled; then
         have_vbs=1
     fi
-    if [ "$launcher" != "vbs" ] && [ -f "$ps1" ] \
-        && command -v powershell.exe >/dev/null 2>&1; then
+    if [ "$launcher" != "vbs" ] && [ "${_REMEMBER_DETACH_SKIP_PS:-0}" = 0 ] \
+        && [ -f "$ps1" ] && command -v powershell.exe >/dev/null 2>&1; then
         have_ps=1
     fi
 
@@ -477,7 +515,7 @@ _remember_detach_windows_impl() {
     # PowerShell is handed a placeholder for an empty OUTFILE/PIDFILE because
     # an empty argv entry is not guaranteed to survive its -File parsing;
     # lib-detach-pidwrap.sh reads the placeholder as "skip", same as empty.
-    local _order="ps vbs" _step _rc=1
+    local _order="ps vbs" _step _rc=1 _ps_failed=0
     for _step in $_order; do
         if [ "$_step" = "vbs" ]; then
             [ "$have_vbs" = 1 ] || continue
@@ -493,8 +531,14 @@ _remember_detach_windows_impl() {
                 "$bash_win" "$pidwrap" "$_o" "$_p" "${real_cmd[@]}"
         fi
         _rc=$?
-        [ "$_rc" -eq 0 ] && return 0
+        if [ "$_rc" -eq 0 ]; then
+            # #1149 review: PowerShell failed and VBScript then worked --
+            # remember it, so the next save does not pay for both.
+            [ "$_ps_failed" = 1 ] && _remember_detach_windows_cache_publish psfail
+            return 0
+        fi
         [ "$_rc" -eq 137 ] && return 137
+        [ "$_step" = "ps" ] && _ps_failed=1
     done
     return "$_rc"
 }

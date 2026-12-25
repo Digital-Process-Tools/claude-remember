@@ -42,6 +42,8 @@ IDENTITY = 'shift; printf "%s" "$1"'
 # Turns every "/" into a backslash, like cygpath -w does for a UNC path.
 CYGPATH_BACKSLASH = r'shift; printf "%s" "$1" | tr "/" "\\"'
 REG_WSH_DISABLED = r'printf "    Enabled    REG_DWORD    0x0\r\n"'
+REG_WSH_ENABLED = r'printf "    Enabled    REG_DWORD    0x1\r\n"'
+CACHE = "remember-detach-windows-cache"
 
 
 def _wscript_rejecting(cap) -> str:
@@ -152,11 +154,34 @@ def test_unc_path_that_cannot_be_converted_means_no_hidden_route_1146(tmp_path):
 
 
 @_NO_BASH
-def test_powershell_used_when_wsh_is_disabled_1149(tmp_path):
+def test_wscript_not_started_when_wsh_is_disabled_1149(tmp_path):
+    """PowerShell fails, so VBScript would be next -- but WSH is disabled by
+    policy, so wscript.exe must not be started at all (#1104's dialog)."""
+    ws = tmp_path / "ws.txt"
+    r = _call(tmp_path, "/c/o.log", "/c/pid",
+              {"wscript.exe": _recorder(ws), "powershell.exe": "exit 1",
+               "cygpath": IDENTITY, "reg.exe": REG_WSH_DISABLED})
+    assert "RC=1" in r.stdout, r.stdout + r.stderr
+    assert not ws.exists()
+
+
+@_NO_BASH
+def test_wscript_started_when_wsh_is_enabled_1149(tmp_path):
+    """Positive control for the test above: the same failing PowerShell with
+    WSH enabled does reach wscript.exe."""
+    ws = tmp_path / "ws.txt"
+    r = _call(tmp_path, "/c/o.log", "/c/pid",
+              {"wscript.exe": _recorder(ws), "powershell.exe": "exit 1",
+               "cygpath": IDENTITY, "reg.exe": REG_WSH_ENABLED})
+    assert "RC=0" in r.stdout, r.stdout + r.stderr
+    assert ws.exists()
+
+
+@_NO_BASH
+def test_powershell_argv_shape_1149(tmp_path):
     ws, ps = tmp_path / "ws.txt", tmp_path / "ps.txt"
     r = _call(tmp_path, "/c/o.log", "/c/pid",
-              {"wscript.exe": _recorder(ws), "powershell.exe": _recorder(ps),
-               "cygpath": IDENTITY, "reg.exe": REG_WSH_DISABLED})
+              {"wscript.exe": _recorder(ws), "powershell.exe": _recorder(ps), "cygpath": IDENTITY})
     assert "RC=0" in r.stdout, r.stdout + r.stderr
     assert not ws.exists()
     lines = _lines(ps)
@@ -178,7 +203,7 @@ def test_default_prefers_powershell_1149(tmp_path):
 
 
 @_NO_BASH
-@pytest.mark.parametrize("value", ["vbs", "vbscript"])
+@pytest.mark.parametrize("value", ["vbs", "vbscript", "VBS", "VBScript"])
 def test_launcher_vbs_opts_back_to_vbscript_1149(tmp_path, value):
     """The opt-back, and the positive control for the default test above: the
     same two stubs, and this time wscript.exe launches and PowerShell never
@@ -254,6 +279,66 @@ def test_no_launcher_reachable_returns_1_1149(tmp_path):
     r = _call(tmp_path, "/c/o.log", "/c/pid",
               {"wscript.exe": "exit 1", "powershell.exe": "exit 1", "cygpath": IDENTITY})
     assert "RC=1" in r.stdout, r.stdout + r.stderr
+
+
+def _appender(cap) -> str:
+    return f'echo x >> "{cap}"'
+
+
+@_NO_BASH
+def test_powershell_failure_is_cached_so_the_next_save_skips_it_1149(tmp_path):
+    """A host where PowerShell always fails (an AllSigned policy, say) must not
+    pay for both launchers on every save: once PowerShell failed and VBScript
+    worked, the next save goes straight to VBScript."""
+    ws, ps = tmp_path / "ws.txt", tmp_path / "ps.txt"
+    stubs = {"powershell.exe": _appender(ps) + "; exit 1", "wscript.exe": _appender(ws),
+             "cygpath": IDENTITY}
+    r1 = _call(tmp_path, "/c/o.log", "/c/pid", stubs)
+    r2 = _call(tmp_path, "/c/o.log", "/c/pid", stubs)
+    assert "RC=0" in r1.stdout and "RC=0" in r2.stdout, r1.stdout + r2.stdout + r2.stderr
+    assert len(_lines(ps)) == 1, "PowerShell was tried again despite failing a moment ago"
+    assert len(_lines(ws)) == 2
+    assert "VERDICT=psfail" in (tmp_path / CACHE).read_text(encoding="utf-8")
+
+
+@_NO_BASH
+def test_no_cache_entry_when_powershell_succeeds_1149(tmp_path):
+    """Control for the test above: a working PowerShell caches nothing, and
+    the next save tries PowerShell again."""
+    ws, ps = tmp_path / "ws.txt", tmp_path / "ps.txt"
+    stubs = {"powershell.exe": _appender(ps), "wscript.exe": _appender(ws), "cygpath": IDENTITY}
+    _call(tmp_path, "/c/o.log", "/c/pid", stubs)
+    r = _call(tmp_path, "/c/o.log", "/c/pid", stubs)
+    assert "RC=0" in r.stdout, r.stdout + r.stderr
+    assert not (tmp_path / CACHE).exists()
+    assert len(_lines(ps)) == 2 and not ws.exists()
+
+
+@_NO_BASH
+def test_switching_to_vbs_ignores_a_verdict_cached_for_the_default_1149(tmp_path):
+    """The verdict cache is keyed on the launcher choice too: after both
+    launchers failed under the default, setting REMEMBER_DETACH_LAUNCHER=vbs
+    takes effect at once instead of waiting out the hour-long verdict."""
+    ws = tmp_path / "ws.txt"
+    r1 = _call(tmp_path, "/c/o.log", "/c/pid",
+               {"powershell.exe": "exit 1", "wscript.exe": "exit 1", "cygpath": IDENTITY})
+    assert "RC=1" in r1.stdout and (tmp_path / CACHE).exists(), r1.stdout + r1.stderr
+    r2 = _call(tmp_path, "/c/o.log", "/c/pid", {"wscript.exe": _recorder(ws)},
+               REMEMBER_DETACH_LAUNCHER="vbs")
+    assert "RC=0" in r2.stdout, r2.stdout + r2.stderr
+    assert ws.exists()
+
+
+@_NO_BASH
+def test_same_launcher_still_honours_the_cached_verdict_1149(tmp_path):
+    """Control for the test above: with the launcher choice unchanged, the
+    cached verdict still short-circuits and wscript.exe is not started."""
+    ws = tmp_path / "ws.txt"
+    _call(tmp_path, "/c/o.log", "/c/pid",
+          {"powershell.exe": "exit 1", "wscript.exe": "exit 1", "cygpath": IDENTITY})
+    r2 = _call(tmp_path, "/c/o.log", "/c/pid", {"wscript.exe": _recorder(ws)})
+    assert "RC=1" in r2.stdout, r2.stdout + r2.stderr
+    assert not ws.exists()
 
 
 @_NO_BASH

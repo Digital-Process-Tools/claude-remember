@@ -110,3 +110,40 @@ def test_vbs_opt_back_reaches_the_wscript_stub_1149(tmp_path):
                 (tmp_path / "pid").as_posix(), save)
     assert "RC=1" in r.stdout, f"stdout={r.stdout!r} stderr={r.stderr!r}"
     assert sentinel.exists(), "the wscript.exe stub was not reached -- the default test proves nothing"
+
+
+def test_real_powershell_healthy_path_latency_1149(tmp_path, capsys):
+    """#1149 review: powershell.exe now runs first, synchronously inside the
+    PostToolUse hook, under the same watchdog whose bound was sized from
+    wscript.exe timings alone (test_real_wscript_healthy_path_latency in
+    tests/test_windows_real_wscript_1002.py). This is the same measurement
+    on the PowerShell route, against the same loose bound, so a cold
+    PowerShell 5.1 start that eats into the watchdog fails here instead of
+    stalling saves. The numbers are printed for the CI log of this job.
+
+    "call" is hook entry to return (what the hook pays); "total" adds the
+    wait until the command has actually run, matching the wscript test."""
+    runs = 5
+    stubs = _stub_dir(tmp_path, tmp_path / "wscript-called")
+    call_times, total_times = [], []
+    for i in range(runs):
+        marker = tmp_path / f"marker-{i}.txt"
+        save = _save_script(tmp_path, marker)
+        t0 = time.monotonic()
+        r = _detach(tmp_path, stubs, "", (tmp_path / f"out-{i}.log").as_posix(),
+                    (tmp_path / f"pid-{i}").as_posix(), save)
+        call_times.append(time.monotonic() - t0)
+        assert "RC=0" in r.stdout, f"run {i}: stdout={r.stdout!r} stderr={r.stderr!r}"
+        assert _poll(marker), f"run {i}: the command never ran"
+        total_times.append(time.monotonic() - t0)
+
+    with capsys.disabled():
+        print()
+        print(f"#1149 healthy-path latency (N={runs}, real powershell.exe):")
+        print(f"  call  : {call_times} max={max(call_times):.3f}s")
+        print(f"  total : {total_times} max={max(total_times):.3f}s")
+
+    assert max(total_times) < 2.5, (
+        f"healthy PowerShell-route call took {max(total_times):.3f}s -- more than half "
+        f"the watchdog bound; re-measure before trusting that bound (#1149)"
+    )

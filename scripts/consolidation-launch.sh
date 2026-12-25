@@ -16,7 +16,8 @@
 # session-start-hook.sh invokes this BACKGROUNDED (a trailing `&` at that
 # call site), unconditionally -- this file, not the caller, decides Windows
 # vs. not. The actual detachment happens IN HERE, either via
-# _remember_detach_windows's own SYNCHRONOUS wait on wscript.exe (up to
+# _remember_detach_windows's own SYNCHRONOUS wait on its hidden launcher,
+# powershell.exe first and wscript.exe as the fallback (#1149) (up to
 # lib-detach.sh's 15s watchdog cap) or, on the nohup fallback below, via the
 # same `& disown` shape every other detach site already uses. Earlier drafts
 # had the caller invoke this file synchronously and claimed the cost was "a
