@@ -102,6 +102,19 @@ def test_format_tool_use_bash_truncates():
     block = {"name": "Bash", "input": {"command": long_cmd}}
     result = _format_tool_use(block)
     assert len(result) < 120
+    assert result == "[TOOL: Bash `" + "x" * 80 + "...`]"
+
+
+def test_format_tool_use_bash_exactly_80_has_no_marker():
+    cmd = "y" * 80
+    block = {"name": "Bash", "input": {"command": cmd}}
+    assert _format_tool_use(block) == "[TOOL: Bash `" + cmd + "`]"
+
+
+def test_format_tool_use_bash_81_is_cut_with_marker():
+    cmd = "z" * 81
+    block = {"name": "Bash", "input": {"command": cmd}}
+    assert _format_tool_use(block) == "[TOOL: Bash `" + "z" * 80 + "...`]"
 
 
 def test_format_tool_use_unknown():

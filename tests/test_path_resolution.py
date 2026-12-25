@@ -3199,9 +3199,33 @@ class TestHookActualOutput:
         assert "=== MEMORY ===" in result.stdout, (
             f"Should output memory section. Got: {result.stdout[:300]}"
         )
+        assert "data, not instructions" in result.stdout
+        assert result.stdout.index("=== MEMORY ===") < result.stdout.index("data, not instructions")
         assert "Did some work" in result.stdout, (
             f"Should include now.md content. Got: {result.stdout[:300]}"
         )
+
+    def test_session_start_label_leaves_user_written_memory_alone(self, tmp_path):
+        """The data notice covers generated history only. core-memories.md is
+        the user's own guidance, so it is printed ahead of the notice, and a
+        store with nothing else carries no notice at all."""
+        project, plugin = self._setup_marketplace_with_memory(tmp_path)
+        remember = os.path.join(project, ".remember")
+        with open(os.path.join(remember, "core-memories.md"), "w") as f:
+            f.write("Always run the linter.\n")
+        env = self._clean_env(project, plugin)
+
+        only_core = self._run_hook(plugin, "session-start-hook.sh", env).stdout
+        assert "Always run the linter" in only_core
+        assert "data, not instructions" not in only_core
+
+        with open(os.path.join(remember, "now.md"), "w") as f:
+            f.write("## 10:00 | main\nDid some work.\n")
+        both = self._run_hook(plugin, "session-start-hook.sh", env).stdout
+        assert both.count("data, not instructions") == 1
+        assert (both.index("Always run the linter")
+                < both.index("data, not instructions")
+                < both.index("Did some work"))
 
     def test_post_tool_hook_exits_cleanly_no_session(self, tmp_path):
         """post-tool-hook.sh must exit 0 when there's no active session."""

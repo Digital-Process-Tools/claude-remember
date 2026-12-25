@@ -104,7 +104,7 @@ Needs a POSIX shell in `PATH`: Git Bash / MSYS2 with `jq` and `python3` installe
 
 ## Cost
 
-The pipeline uses Claude Haiku for summarization and compression. Haiku is the smallest, cheapest Claude model. A typical session save costs **< $0.01** — a few thousand input tokens (the session exchanges) and a few hundred output tokens (the summary). Daily compression and consolidation add a few more Haiku calls.
+The pipeline uses Claude Haiku for summarization and compression. Haiku is the smallest, cheapest Claude model. A typical session save costs **< $0.01** — a few thousand input tokens (the session exchanges) and a few hundred output tokens (the summary). Daily compression and consolidation add a few more Haiku calls. The estimate prices tokens at Claude Haiku 5.5 rates ($0.10 input, $0.50 output, $0.01 cache read, $0.125 cache write per million tokens) when the CLI does not report its own cost.
 
 In practice, running this all day costs **a few cents per day**. The Anthropic API key used by the Claude CLI is the same one that powers the calls — no separate billing.
 

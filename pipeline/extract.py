@@ -640,7 +640,8 @@ def _format_tool_use(block: dict) -> str:
         filename = inp.get("file_path", "?").split("/")[-1]
         return f"[TOOL: {name} {filename}]"
     elif name == "Bash":
-        cmd = inp.get("command", "?")[:80]
+        command = inp.get("command", "?")
+        cmd = command[:80] + ("..." if len(command) > 80 else "")
         return f"[TOOL: Bash `{cmd}`]"
     elif name in ("Grep", "Glob"):
         return f"[TOOL: {name} '{inp.get('pattern', '?')}']"
