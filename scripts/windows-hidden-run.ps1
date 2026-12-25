@@ -2,17 +2,17 @@
 #
 # PowerShell twin of windows-hidden-run.vbs: runs a command with no visible
 # console window, without depending on VBScript (which Windows is phasing
-# out). lib-detach.sh tries the VBScript launcher first and uses this one
-# when wscript.exe is missing or unusable (or first, with
-# REMEMBER_DETACH_LAUNCHER=powershell). Invoked as:
+# out). lib-detach.sh tries this launcher first and falls back to the
+# VBScript one when PowerShell is missing or this launch fails
+# (REMEMBER_DETACH_LAUNCHER=vbs skips this one). Invoked as:
 #   powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File windows-hidden-run.ps1 ARG0 ARG1 ...
 # ARG0 is the executable, the rest are its own arguments. Start-Process takes
 # ONE argument string, so building it with the CreateProcess quoting
 # convention (the same one windows-hidden-run.vbs QuoteArg implements) is
 # this script's one job.
 #
-# STATUS: REASONED, not OBSERVED -- nobody with a Windows machine has yet
-# confirmed that no console flashes on this route.
+# STATUS: OBSERVED by #1149's reporter on one Windows 11 machine (watched,
+# and a window watcher polled every ~19 ms): no console window on this route.
 function Quote-Arg([string]$arg) {
     $needQuote = ($arg.Length -eq 0) -or $arg.Contains(' ') -or $arg.Contains("`t")
     $sb = New-Object System.Text.StringBuilder
