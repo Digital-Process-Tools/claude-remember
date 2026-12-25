@@ -855,8 +855,10 @@ _PREV_TRANSCRIPT_EXCLUDE_CAP="${_PREV_TRANSCRIPT_EXCLUDE_CAP:-20}"
 _TRANSCRIPT_SUFFIX=.jsonl
 
 # Args: $1 — sessions dir, $2 — this session's id ("" when the payload had
-# none). Sets PREV_JSONL and PREV_ID to the previous session's transcript
-# path and session id, or both to "" when there is no previous session.
+# none), $3 — this session's own transcript_path from the payload (optional;
+# "" or a missing file means none, #1161). Sets PREV_JSONL and PREV_ID to
+# the previous session's transcript path and session id, or both to "" when
+# there is no previous session.
 #
 # Transcripts are ranked newest first by mtime, compared with bash's own
 # `-nt` test builtin -- no `ls -t`, no sort, no fork, however many
@@ -865,6 +867,11 @@ _TRANSCRIPT_SUFFIX=.jsonl
 #   * this session's own: with an id, the transcript named after it is
 #     never considered at all; without one, the best-ranked transcript is
 #     ASSUMED to be ours and passed over positionally (see the call site);
+#   * the transcript $3 names (#1161): a resumed session keeps writing to
+#     its ORIGINAL file under a new id, so the name check above misses the
+#     file it is writing to right now. Compared with `-ef` (same device and
+#     inode), not as strings, so a symlinked or differently spelled path to
+#     the same file still matches -- a builtin stat, no fork;
 #   * a pluginless-SDK transcript (#745): no plugin was ever loaded into
 #     it, so neither the capture-gap notice nor recovery's force-save may aim
 #     at it. At most _PREV_TRANSCRIPT_EXCLUDE_CAP of these are passed over
@@ -879,10 +886,11 @@ _TRANSCRIPT_SUFFIX=.jsonl
 # round walks its result, so the worst case is (cap + 2) * n `-nt` tests,
 # never n * (however many headless runs sit in the directory) (#819).
 _find_previous_transcript() {
-    local dir=$1 own_id=$2 floor="" before_floor tries=0 f id
+    local dir=$1 own_id=$2 own_path=${3:-} floor="" before_floor tries=0 f id
     local assume_newest_is_ours=""
     local -a files
     [ -z "$own_id" ] && assume_newest_is_ours=1
+    [ -n "$own_path" ] && [ -e "$own_path" ] || own_path=""
     files=("$dir"/*"$_TRANSCRIPT_SUFFIX")
     while :; do
         PREV_JSONL="" PREV_ID="" before_floor=1
@@ -902,6 +910,7 @@ _find_previous_transcript() {
             id=${f#"$dir"/}
             id=${id%"$_TRANSCRIPT_SUFFIX"}
             [ -n "$own_id" ] && [ "$id" = "$own_id" ] && continue
+            [ -n "$own_path" ] && [ "$f" -ef "$own_path" ] && continue
             if [ -z "$PREV_JSONL" ] || [ "$f" -nt "$PREV_JSONL" ]; then
                 PREV_JSONL=$f
                 PREV_ID=$id
@@ -987,7 +996,12 @@ _remember_write_case_divergence
 # failure mode is a save aimed at the wrong session, which the next startup
 # can still correct. The capture-gap check gets no such fallback, because its
 # failure mode is an accusation — see below.
-_find_previous_transcript "$SESSIONS_DIR" "$CURRENT_SESSION_ID"
+#
+# The third argument is the payload's own transcript_path, which
+# session-start-hook.sh exports as REMEMBER_TRANSCRIPT_PATH before it starts
+# this process (#1161): a resumed session writes to its ORIGINAL transcript
+# under a new id, and that live file must not be taken for the previous one.
+_find_previous_transcript "$SESSIONS_DIR" "$CURRENT_SESSION_ID" "${REMEMBER_TRANSCRIPT_PATH:-}"
 
 # Asked ONCE, and before recovery forks (#270). Recovery force-saves in the
 # background and the capture-gap check below re-read this same file through
