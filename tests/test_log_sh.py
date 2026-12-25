@@ -1020,6 +1020,62 @@ class TestConfigIsReadInOnePass:
             assert result.stdout.strip() == "opus"
             assert result.stderr.strip() == "", result.stderr
 
+    @pytest.mark.parametrize(
+        "case",
+        ["unreadable", "invalid-json", "valid"],
+        ids=["unreadable-not-bad-json", "invalid-json-still-reported", "valid-wins-quietly"],
+    )
+    def test_an_unreadable_user_config_is_not_reported_as_invalid_json(self, tmp_path, case):
+        """#1169: a mode-000 config layer enters the merge on `[ -f ]`, fails
+        `jq -s`, and used to be probed with `jq -n 'inputs'` ignoring the
+        exit code (2 = could not open, 5 = parse error), so an unreadable but
+        valid config was reported as "not valid JSON". Branching on the exit
+        status reports it as unreadable instead. Positive controls in the
+        same fixture: a real parse error still reports "not valid JSON", and
+        a valid config still wins quietly."""
+        if not shutil.which("jq"):
+            pytest.skip("no jq on PATH -- the jq-free merge warns on its own (#815)")
+        if case == "unreadable" and sys.platform == "win32":
+            pytest.skip("chmod 0o000 does not block reads on NTFS")
+        if case == "unreadable" and hasattr(os, "geteuid") and os.geteuid() == 0:
+            pytest.skip("root can read mode-000 files")
+        user = tmp_path / "home" / ".remember"
+        user.mkdir(parents=True)
+        cfg = user / "config.json"
+        good = json.dumps({"model": "opus"})
+        if case == "invalid-json":
+            cfg.write_text(_TRUNCATED_CONFIG.replace("sonnet", "opus"), encoding="utf-8")
+        else:
+            cfg.write_text(good, encoding="utf-8")
+        if case == "unreadable":
+            os.chmod(cfg, 0o000)
+        try:
+            result = _run_config_calls(
+                tmp_path,
+                bundled=json.dumps({"model": "sonnet"}),
+                project=None,
+                calls="config '.model' 'haiku'\n",
+            )
+        finally:
+            if case == "unreadable":
+                os.chmod(cfg, 0o600)
+        assert result.returncode == 0, result.stderr
+        if case == "unreadable":
+            assert result.stdout.strip() == "sonnet"
+            assert ".remember/config.json" in result.stderr, result.stderr
+            assert "unreadable" in result.stderr, result.stderr
+            assert "not valid JSON" not in result.stderr, (
+                "an unreadable config layer was misreported as invalid JSON "
+                f"(#1169): stderr={result.stderr!r}"
+            )
+        elif case == "invalid-json":
+            assert result.stdout.strip() == "sonnet"
+            assert ".remember/config.json" in result.stderr, result.stderr
+            assert "not valid JSON" in result.stderr, result.stderr
+        else:
+            assert result.stdout.strip() == "opus"
+            assert result.stderr.strip() == "", result.stderr
+
     @pytest.mark.parametrize("empty", [True, False], ids=["empty-is-reported", "valid-loads"])
     def test_an_empty_merged_config_is_reported(self, tmp_path, empty):
         """A 0-byte merged config used to load as "no keys", silently, and
