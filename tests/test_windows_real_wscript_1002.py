@@ -62,6 +62,9 @@ def _run(script: str, env: dict | None = None, timeout: float = 20,
     cleans up on its own, never in the tree the suite was launched from."""
     assert BASH, "no real bash resolvable on this Windows host -- cannot drive the hidden-launch route"
     full_env = dict(os.environ)
+    # #1149: PowerShell is now the default first launcher; these tests pin the
+    # real wscript.exe route, so they ask for it explicitly.
+    full_env["REMEMBER_DETACH_LAUNCHER"] = "vbs"
     if env:
         full_env.update(env)
     return subprocess.run([BASH, "-c", script], env=full_env, capture_output=True,

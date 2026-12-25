@@ -56,8 +56,8 @@ _remember_is_windows() {
 # _remember_detach_windows OUTFILE PIDFILE CMD...
 #
 # Launches CMD... detached with stdout+stderr appended to OUTFILE (use
-# /dev/null to discard) and stdin from /dev/null, via a hidden wscript.exe
-# launcher so Windows Terminal never allocates a console for it. (#1132: MSYS
+# /dev/null to discard) and stdin from /dev/null, via a hidden PowerShell or
+# wscript.exe launcher (#1149) so no console is allocated for it. (#1132: MSYS
 # rewrites a literal /dev/null argument to "nul" before it reaches
 # wscript.exe, so a /dev/null OUTFILE or PIDFILE is handed over as an EMPTY
 # string instead -- never converted -- which lib-detach-pidwrap.sh reads as
@@ -333,15 +333,16 @@ _remember_detach_windows_impl() {
     [ -f "$pidwrap" ] || return 1
     command -v cygpath >/dev/null 2>&1 || return 1
 
-    # #1149: which hidden launchers this host can reach. VBScript is the
-    # one #1002 was built on; Windows is phasing it out (every run already
-    # logs a VBScriptDeprecationAlert event, and the VBSCRIPT capability is
-    # off by default from about 2027), so a PowerShell launcher backs it up:
-    # tried when wscript.exe is missing, WSH is disabled, or the VBS launch
-    # fails outright. REMEMBER_DETACH_LAUNCHER picks the order: "vbs" =
-    # VBScript only, "powershell" = PowerShell first then VBScript, anything
-    # else or unset = VBScript first then PowerShell.
+    # #1149: which hidden launchers this host can reach. PowerShell goes
+    # first: every wscript.exe run logs a VBScriptDeprecationAlert event,
+    # and the VBSCRIPT capability is off by default from about 2027. The
+    # reporter OBSERVED no console window and no Event 4096 on this route
+    # (Windows 11, ~82 h, 330 launches). VBScript, the route #1002 was built
+    # on, is the fallback when PowerShell is missing or its launch fails.
+    # REMEMBER_DETACH_LAUNCHER: "vbs" or "vbscript" = VBScript only (the
+    # opt-back); anything else or unset = PowerShell first, then VBScript.
     local launcher="${REMEMBER_DETACH_LAUNCHER:-}"
+    [ "$launcher" = "vbscript" ] && launcher="vbs"
     local have_vbs=0 have_ps=0
     if [ -f "$vbs" ] && command -v wscript.exe >/dev/null 2>&1 \
         && ! _remember_detach_windows_wsh_disabled; then
@@ -476,8 +477,7 @@ _remember_detach_windows_impl() {
     # PowerShell is handed a placeholder for an empty OUTFILE/PIDFILE because
     # an empty argv entry is not guaranteed to survive its -File parsing;
     # lib-detach-pidwrap.sh reads the placeholder as "skip", same as empty.
-    local _order="vbs ps" _step _rc=1
-    [ "$launcher" = "powershell" ] && _order="ps vbs"
+    local _order="ps vbs" _step _rc=1
     for _step in $_order; do
         if [ "$_step" = "vbs" ]; then
             [ "$have_vbs" = 1 ] || continue
