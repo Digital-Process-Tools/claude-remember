@@ -198,6 +198,23 @@ export REMEMBER_DIR_UNSAFE
 
 _set_store_root""",
         ),
+        # #1162: macOS 15's own /usr/bin/jq exits 0 when a file does not
+        # parse. The project-layer sanitize now reads through `-n`/`inputs`
+        # so that failure exits non-zero, and an empty merge result now
+        # takes the same bundled fallback a non-zero exit does (a builtin
+        # `[ -s ]`, no spawn). Pass 2 of the config merge only; the
+        # per-tool-call fast path this guard protects is untouched.
+        (
+            'jq -c "del($_project_del_filter)"',
+            'jq -n -c "inputs | del($_project_del_filter)"',
+        ),
+        (
+            r"""            || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+    fi""",
+            r"""            || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+        [ -s "$_merged_cfg" ] || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+    fi""",
+        ),
     ],
 }
 

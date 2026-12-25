@@ -803,6 +803,44 @@ class TestSanitizeStepFailsClosed:
         assert merged["cooldowns"]["save_seconds"] == 323
         assert "haiku" not in merged or "oauth_token" not in merged.get("haiku", {})
 
+    @pytest.mark.parametrize("malformed", [True, False], ids=["broken-is-warned", "valid-is-merged"])
+    def test_a_jq_that_exits_0_on_a_parse_error_still_warns_on_the_drop(
+        self, tmp_path, malformed
+    ):
+        """#1162: macOS 15's own /usr/bin/jq exits 0 when the file it was
+        handed does not parse. The sanitize call used to trust that exit
+        code, so a broken project config was dropped with NO #748 warning:
+        an empty sanitized file merged in as a layer with no keys. Run under
+        a jq that behaves that way (tests/test_log_sh.py's shim), the broken
+        layer must still be warned about; and -- the positive control, so a
+        harness that dropped every project layer cannot pass -- a valid one
+        under the same jq must still be merged, with no warning."""
+        from tests.test_log_sh import _apple_jq_shim
+        shim_dir = _apple_jq_shim(tmp_path)
+        project, pipeline, home = _dirs(tmp_path)
+        (pipeline / "config.json").write_text(json.dumps({}))
+        (home / ".remember").mkdir(parents=True)
+        (home / ".remember" / "config.json").write_text(
+            json.dumps({"cooldowns": {"save_seconds": 325}})
+        )
+        remember = project / ".remember"
+        remember.mkdir()
+        good = json.dumps({"thresholds": {"delta_lines_trigger": 9}})
+        (remember / "config.json").write_text(good[:-1] + "," if malformed else good)
+
+        merged, _, stderr = _run_lib_and_dump_config_with_stderr(
+            project, pipeline, home,
+            env_extra={"PATH": str(shim_dir) + os.pathsep + os.environ["PATH"]},
+        )
+
+        assert merged["cooldowns"]["save_seconds"] == 325
+        if malformed:
+            assert "sanitizing the project config layer failed" in stderr, stderr
+            assert "thresholds" not in merged
+        else:
+            assert merged["thresholds"]["delta_lines_trigger"] == 9
+            assert "sanitizing" not in stderr, stderr
+
     def test_a_malformed_project_cfg_no_jq_fallback_drops_the_layer_without_losing_the_rest(
         self, tmp_path
     ):

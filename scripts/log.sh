@@ -227,7 +227,7 @@ _config_is_private_path() {
 # exactly, arriving inside its own fix. Ask for the type instead.
 #
 # Body moved to scripts/cfg_flatten.jq (#898 round 7), read with
-# `jq -f` at the call site -- see _config_load's own comment there for
+# `jq -n -f` at the call site (-n since #1162) -- see _config_load's own comment there for
 # why (the inline form put jq's root-identity filter, a lone ".", on the
 # very first line of this shipped script, a shape the plugin directory's
 # scanner reads as a possible `.` (source) command).
@@ -698,7 +698,10 @@ _config_load() {
         # scripts/cfg_flatten.jq carries the identical program (verified
         # byte-identical output against the old inline form before this
         # landed), so nothing here changes what config_into's callers see.
-        _dump=$(jq -r -f "$_cfg_flatten_dir/cfg_flatten.jq" "$REMEMBER_CONFIG" 2>/dev/null) || _rc=1
+        # #1162: `-n` because the program reads the file through `inputs`, so
+        # a file that does not parse fails the run even on macOS's own jq,
+        # which exits 0 when the implicit input does not parse.
+        _dump=$(jq -n -r -f "$_cfg_flatten_dir/cfg_flatten.jq" "$REMEMBER_CONFIG" 2>/dev/null) || _rc=1
     else
         # Resolves PYTHON on first use (#662); no-op outside lazy mode.
         declare -f _remember_python >/dev/null 2>&1 && _remember_python

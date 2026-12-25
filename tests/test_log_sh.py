@@ -786,6 +786,41 @@ source "{_bash_path(LOG_SH)}"
                           capture_output=True, text=True, timeout=60)
 
 
+# A config.json cut off mid-object -- what a crash during a write leaves.
+_TRUNCATED_CONFIG = json.dumps({"model": "sonnet"})[:-1] + ","
+
+
+def _apple_jq_shim(tmp_path) -> Path:
+    """A `jq` in front of the real one that exits 0 on a parse error (#1162).
+
+    That is what macOS 15's own /usr/bin/jq (jq-1.6-159-apple) does when the
+    file it was handed does not parse: "jq: parse error: ..." on stderr,
+    nothing on stdout, exit 0. Every other error -- including a parse error
+    met through `input`/`inputs`, which jq reports as "jq: error (at ...)" --
+    keeps the real exit code, as it does on Apple's build. Skips where there
+    is no jq at all; test_jq_free_config.py covers that machine.
+    """
+    real = shutil.which("jq")
+    if not real:
+        pytest.skip("no jq on PATH")
+    shim_dir = tmp_path / "applejq-shim"
+    shim_dir.mkdir()
+    err = _bash_path(shim_dir / "last.err")
+    # newline="": a CRLF shebang is a broken interpreter under Git Bash
+    # (tests/spawn_counting.py records the #669 observation).
+    with open(shim_dir / "jq", "w", encoding="utf-8", newline="") as f:
+        f.write(
+            "#!/bin/bash\n"
+            f'"{Path(real).as_posix()}" "$@" 2>"{err}"\n'
+            "rc=$?\n"
+            f'cat "{err}" >&2\n'
+            f'if grep -q "^jq: parse error" "{err}"; then exit 0; fi\n'
+            "exit $rc\n"
+        )
+    os.chmod(shim_dir / "jq", 0o755)
+    return shim_dir
+
+
 class TestConfigIsReadInOnePass:
 
     def test_the_whole_config_is_read_with_one_jq(self, tmp_path):
@@ -857,6 +892,92 @@ class TestConfigIsReadInOnePass:
             "an unreadable config.json produced no diagnostic at all: every "
             "config() call silently became its hardcoded default"
         )
+
+    # #1162: the test above failed on stock macOS, and it was never bash.
+    # macOS 15 ships its own /usr/bin/jq (jq-1.6-159-apple), and that jq
+    # exits 0 when the FILE it was handed does not parse: it prints
+    # "jq: parse error: ..." to stderr, emits nothing, and reports success.
+    # _config_load trusted the exit code, so a broken config.json flattened
+    # to an empty table and read as a tidy set of defaults -- the exact
+    # silence the test above exists to forbid. It looked like a bash 3.2
+    # difference only because PATH=/usr/bin:/bin swaps in BOTH /bin/bash
+    # and /usr/bin/jq; with Homebrew jq first, /bin/bash 3.2 passes, and
+    # with Apple's jq first, bash 5 fails.
+    #
+    # Two kinds of test, because neither alone is enough. The shim runs
+    # everywhere a jq exists (CI's legs all have one, none of them Apple's)
+    # and models the one behaviour that matters; the real one runs only where
+    # Apple's jq actually is, so the model is checked against what it models.
+
+    def test_a_jq_that_exits_0_on_a_parse_error_still_reports_it(self, tmp_path):
+        """The broken config is reported even by a jq that says "success"."""
+        shim_dir = _apple_jq_shim(tmp_path)
+        bad = tmp_path / "bad.json"
+        bad.write_text(_TRUNCATED_CONFIG, encoding="utf-8")
+        # Positive control: the shim really does behave like Apple's jq. If
+        # it did not, the assertions below would pass for the wrong reason.
+        probe = subprocess.run(
+            [_BASH, _bash_path(shim_dir / "jq"), ".", _bash_path(bad)],
+            capture_output=True, text=True, timeout=60, check=False)
+        assert probe.returncode == 0 and "parse error" in probe.stderr, (
+            "the shim no longer models Apple's jq (exit 0 on a parse error): "
+            f"rc={probe.returncode} stderr={probe.stderr!r}")
+        result = _run_config_calls(
+            tmp_path,
+            bundled=_TRUNCATED_CONFIG,
+            project=None,
+            calls="config '.model' 'haiku'\n",
+            env_extra={"PATH": str(shim_dir) + os.pathsep + os.environ["PATH"]},
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "haiku"
+        assert "could not read" in result.stderr, (
+            "a jq that exits 0 on a parse error turned a broken config.json "
+            f"into silent defaults again (#1162): stderr={result.stderr!r}")
+
+    def test_a_jq_that_exits_0_on_a_parse_error_still_reads_a_good_config(self, tmp_path):
+        """Must-fire's partner: a valid config still reads, and says nothing."""
+        shim_dir = _apple_jq_shim(tmp_path)
+        result = _run_config_calls(
+            tmp_path,
+            bundled=json.dumps({"model": "sonnet",
+                                "cooldowns": {"save_seconds": 45}}),
+            project=None,
+            calls="config '.model' 'haiku'\nconfig '.cooldowns.save_seconds' 120\n",
+            env_extra={"PATH": str(shim_dir) + os.pathsep + os.environ["PATH"]},
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split() == ["sonnet", "45"]
+        assert result.stderr.strip() == "", result.stderr
+
+    @pytest.mark.parametrize("bundled, calls, out, reported", [
+        (_TRUNCATED_CONFIG, "config '.model' 'haiku'\n", ["haiku"], True),
+        (json.dumps({"model": "sonnet", "cooldowns": {"save_seconds": 45}}),
+         "config '.model' 'haiku'\nconfig '.cooldowns.save_seconds' 120\n",
+         ["sonnet", "45"], False),
+    ], ids=["broken-is-reported", "valid-reads-quietly"])
+    def test_macos_own_jq(self, tmp_path, bundled, calls, out, reported):
+        """The same two cases against the real /usr/bin/jq macOS ships."""
+        apple = Path("/usr/bin/jq")
+        if not apple.is_file():
+            pytest.skip("no /usr/bin/jq here (not macOS 15+)")
+        version = subprocess.run([str(apple), "--version"], capture_output=True,
+                                 text=True, timeout=30, check=False).stdout
+        if "apple" not in version:
+            pytest.skip(f"/usr/bin/jq is not Apple's build: {version.strip()!r}")
+        front = tmp_path / "applejq"
+        front.mkdir()
+        (front / "jq").symlink_to(apple)
+        result = _run_config_calls(
+            tmp_path, bundled=bundled, project=None, calls=calls,
+            env_extra={"PATH": str(front) + os.pathsep + os.environ["PATH"]},
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split() == out
+        if reported:
+            assert "could not read" in result.stderr, result.stderr
+        else:
+            assert result.stderr.strip() == "", result.stderr
 
     def test_an_absent_key_is_not_reported_as_a_failed_read(self, tmp_path):
         """The other half, and the reason the first half is not just `set -x`.

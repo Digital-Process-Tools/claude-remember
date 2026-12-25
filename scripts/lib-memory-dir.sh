@@ -614,7 +614,12 @@ elif [ "${#_cfg_sources[@]}" -gt 0 ] && command -v jq >/dev/null 2>&1; then
     if [ -f "$_project_cfg" ]; then
         if [ "$_strip_project_haiku" = "true" ]; then
             _project_sanitized_tmp=$(mktemp "${SYS_TMPDIR}/remember-config-sanitized-XXXXXX" 2>/dev/null) || _project_sanitized_tmp=""
-            if [ -n "$_project_sanitized_tmp" ] && jq -c "del($_project_del_filter)" "$_project_cfg" > "$_project_sanitized_tmp" 2>/dev/null; then
+            # #1162: `-n` and `inputs`, so a project config that does not
+            # parse fails this call even on macOS's own /usr/bin/jq, which
+            # exits 0 when its implicit input does not parse -- the layer
+            # was then dropped with no #748 warning. One output per document,
+            # exactly as the implicit input gave.
+            if [ -n "$_project_sanitized_tmp" ] && jq -n -c "inputs | del($_project_del_filter)" "$_project_cfg" > "$_project_sanitized_tmp" 2>/dev/null; then
                 _jq_merge_sources+=("$_project_sanitized_tmp")
             else
                 # Sanitizing failed (mktemp, an unreadable project file, or
@@ -655,6 +660,14 @@ elif [ "${#_cfg_sources[@]}" -gt 0 ] && command -v jq >/dev/null 2>&1; then
     else
         jq -s 'reduce .[] as $x ({}; getpath([]) * $x) | with_entries(select(.key | startswith("_") | not))' "${_jq_merge_sources[@]}" > "$_merged_cfg" 2>/dev/null \
             || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+        # #1162: the exit code above is not enough on its own. macOS 15's
+        # own /usr/bin/jq (jq-1.6-159-apple) exits 0 when a file does not
+        # parse and writes nothing, and an EMPTY merged config then read as
+        # a valid one with no keys -- a broken layer, never reported. A
+        # merge that worked always writes at least {}, so an empty result
+        # can only be a failed one: same fallback as a non-zero exit.
+        # A builtin test, so no extra process on the path that worked.
+        [ -s "$_merged_cfg" ] || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
     fi
     [ -n "$_project_sanitized_tmp" ] && rm -f "$_project_sanitized_tmp"
 elif [ "${#_cfg_sources[@]}" -gt 0 ]; then

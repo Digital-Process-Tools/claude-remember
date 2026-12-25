@@ -396,7 +396,8 @@ def _have_jq() -> bool:
 
 def _flatten_both(cfg_path: Path):
     # UTF-8, not the locale codepage; and jq on Windows may end lines with CRLF
-    jq = subprocess.run(["jq", "-r", "-f", str(REPO_ROOT / "scripts" / "cfg_flatten.jq"), str(cfg_path)],
+    # -n: the program reads its document through `inputs` (#1162), as log.sh runs it
+    jq = subprocess.run(["jq", "-n", "-r", "-f", str(REPO_ROOT / "scripts" / "cfg_flatten.jq"), str(cfg_path)],
                         capture_output=True, text=True, encoding="utf-8", check=False)
     py = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "cfg_flatten.py"), str(cfg_path)],
                         capture_output=True, text=True, encoding="utf-8", check=False)
