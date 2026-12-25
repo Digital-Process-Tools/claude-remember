@@ -578,8 +578,10 @@ elif [ "${#_cfg_sources[@]}" -gt 0 ] && command -v jq >/dev/null 2>&1; then
     # `--slurpfile` invocation itself erroring under a native jq.exe, and
     # the `|| cp "$_bundled_cfg" ...` fallback silently dropped EVERY
     # layer, project AND trusted user-global, with no error surfaced to
-    # the user at all. This design uses NOTHING that was not already
-    # proven, on every CI platform, before #740 ever touched this file:
+    # the user at all. As #744 landed, this design used NOTHING that was
+    # not already proven, on every CI platform, before #740 ever touched
+    # this file. That claim covers the #744 form (plain `jq -c`), not the
+    # #1162 `-n`/`inputs` form below, whose Windows evidence is CI's alone:
     # the untrusted project layer is sanitized in a SEPARATE, plain call
     # (`jq -n -c 'inputs | del(.haiku)' "$_project_cfg"`, no `-s`, no
     # `--slurpfile`, no `/dev/null` placeholder, no path comparison of any
