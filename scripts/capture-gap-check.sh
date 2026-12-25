@@ -871,7 +871,8 @@ _TRANSCRIPT_SUFFIX=.jsonl
 #     its ORIGINAL file under a new id, so the name check above misses the
 #     file it is writing to right now. Compared with `-ef` (same device and
 #     inode), not as strings, so a symlinked or differently spelled path to
-#     the same file still matches -- a builtin stat, no fork;
+#     the same file still matches -- a builtin stat, no fork. A match also
+#     cancels the positional guess above: ours is already known exactly;
 #   * a pluginless-SDK transcript (#745): no plugin was ever loaded into
 #     it, so neither the capture-gap notice nor recovery's force-save may aim
 #     at it. At most _PREV_TRANSCRIPT_EXCLUDE_CAP of these are passed over
@@ -910,7 +911,12 @@ _find_previous_transcript() {
             id=${f#"$dir"/}
             id=${id%"$_TRANSCRIPT_SUFFIX"}
             [ -n "$own_id" ] && [ "$id" = "$own_id" ] && continue
-            [ -n "$own_path" ] && [ "$f" -ef "$own_path" ] && continue
+            # Ours, identified exactly: the positional "newest is ours" guess
+            # (no id) must not ALSO pass over the next one.
+            if [ -n "$own_path" ] && [ "$f" -ef "$own_path" ]; then
+                assume_newest_is_ours=""
+                continue
+            fi
             if [ -z "$PREV_JSONL" ] || [ "$f" -nt "$PREV_JSONL" ]; then
                 PREV_JSONL=$f
                 PREV_ID=$id

@@ -94,6 +94,34 @@ def test_lookup_control_a_payload_path_that_is_not_there_changes_nothing(tmp_pat
     assert sid == PREV
 
 
+NEWEST = "dddddddd-0000-4000-8000-000000000004"
+
+
+@pytest.mark.skipif(BASH is None, reason="no usable bash on this host (#432)")
+def test_lookup_without_an_id_skips_only_the_live_file(tmp_path):
+    """No session_id in the payload, but transcript_path names the newest file:
+    that file is ours, identified exactly, so the positional "newest is ours"
+    guess must not ALSO pass over the next one (review of #1165)."""
+    _make(tmp_path, {OLDER: 10, PREV: 20, NEWEST: 30})
+
+    _jsonl, sid = _lookup(tmp_path, "", str(tmp_path / f"{NEWEST}.jsonl"))
+
+    assert sid == PREV, f"skipped two transcripts, picked {sid!r}"
+
+
+@pytest.mark.skipif(BASH is None, reason="no usable bash on this host (#432)")
+def test_lookup_control_without_an_id_or_path_still_assumes_newest_is_ours(tmp_path):
+    """Positive control: no id and no usable path -- today's positional guess
+    is unchanged, the newest is passed over as ours."""
+    _make(tmp_path, {OLDER: 10, PREV: 20, NEWEST: 30})
+
+    _jsonl, sid = _lookup(tmp_path, "", "")
+
+    assert sid == PREV
+    _jsonl, sid = _lookup(tmp_path, "", str(tmp_path / "missing.jsonl"))
+    assert sid == PREV
+
+
 @pytest.mark.skipif(BASH is None, reason="no usable bash on this host (#432)")
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
 def test_lookup_matches_the_live_transcript_through_a_symlinked_path(tmp_path):
