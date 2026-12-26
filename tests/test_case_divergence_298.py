@@ -229,6 +229,60 @@ _set_store_root""",
         fi
     fi""",
         ),
+        # #1168: a failed jq merge is retried without the layers that do not
+        # parse (or are not objects), instead of falling back to the bundled
+        # config for everything. Failure path only.
+        (
+            r"""        jq -s 'reduce .[] as $x ({}; getpath([]) * $x) | with_entries(select(.key | startswith("_") | not))' "${_jq_merge_sources[@]}" > "$_merged_cfg" 2>/dev/null \
+            || : > "$_merged_cfg"
+        if [ ! -s "$_merged_cfg" ]; then
+            _lmd_bad=""
+            for _lmd_src in "${_jq_merge_sources[@]}"; do
+                jq -n 'inputs' "$_lmd_src" > /dev/null 2>&1 && continue
+                [ "$_lmd_src" = "$_project_sanitized_tmp" ] && _lmd_src="$_project_cfg"
+                _lmd_bad="${_lmd_bad:+$_lmd_bad, }$_lmd_src"
+            done
+            if [ -n "$_lmd_bad" ]; then
+                _lmd_warn "config file(s) not valid JSON, so none of your settings were applied and the bundled defaults are in use: $_lmd_bad"
+            else
+                _lmd_warn "merging the config layers failed, so the bundled defaults are in use"
+            fi
+            cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+            unset _lmd_bad _lmd_src
+        fi
+    fi""",
+            r"""        _lmd_filter='reduce .[] as $x ({}; getpath([]) * $x) | with_entries(select(.key | startswith("_") | not))'
+        jq -s "$_lmd_filter" "${_jq_merge_sources[@]}" > "$_merged_cfg" 2>/dev/null \
+            || : > "$_merged_cfg"
+        if [ ! -s "$_merged_cfg" ]; then
+            _lmd_bad=""
+            _lmd_good=()
+            for _lmd_src in "${_jq_merge_sources[@]}"; do
+                if jq -n -e '[inputs | type == "object"] | all' "$_lmd_src" > /dev/null 2>&1; then
+                    _lmd_good+=("$_lmd_src")
+                    continue
+                fi
+                [ "$_lmd_src" = "$_project_sanitized_tmp" ] && _lmd_src="$_project_cfg"
+                _lmd_bad="${_lmd_bad:+$_lmd_bad, }$_lmd_src"
+            done
+            if [ -n "$_lmd_bad" ]; then
+                if [ "${#_lmd_good[@]}" -gt 0 ]; then
+                    jq -s "$_lmd_filter" "${_lmd_good[@]}" > "$_merged_cfg" 2>/dev/null || : > "$_merged_cfg"
+                fi
+                if [ -s "$_merged_cfg" ]; then
+                    _lmd_warn "config file(s) not a valid JSON object, so only these were left out and the remaining layers still applied: $_lmd_bad"
+                else
+                    _lmd_warn "config file(s) not valid JSON, so none of your settings were applied and the bundled defaults are in use: $_lmd_bad"
+                fi
+            else
+                _lmd_warn "merging the config layers failed, so the bundled defaults are in use"
+            fi
+            [ -s "$_merged_cfg" ] || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+            unset _lmd_bad _lmd_good _lmd_src
+        fi
+        unset _lmd_filter
+    fi""",
+        ),
     ],
 }
 
