@@ -1020,6 +1020,72 @@ class TestConfigIsReadInOnePass:
             assert result.stdout.strip() == "opus"
             assert result.stderr.strip() == "", result.stderr
 
+    @pytest.mark.parametrize("which_jq", ["real", "apple-shim"])
+    def test_a_broken_project_layer_does_not_cost_the_valid_user_layer(self, tmp_path, which_jq):
+        """#1168: the project config.json (trusted: external storage, so it is
+        merged as is) has a trailing comma, the user-global one is valid. The jq merge fails as a whole, and the fallback used to
+        copy the bundled config over everything, so the user's valid setting
+        was lost with the broken file's. Only the layer that does not parse is
+        left out (as the jq-free merge does), and the warning names only it."""
+        if not shutil.which("jq"):
+            pytest.skip("no jq on PATH -- the jq-free merge drops one layer on its own")
+        env_extra = {}
+        if which_jq == "apple-shim":
+            shim_dir = _apple_jq_shim(tmp_path)
+            env_extra["PATH"] = str(shim_dir) + os.pathsep + os.environ["PATH"]
+        user = tmp_path / "home" / ".remember"
+        user.mkdir(parents=True)
+        ext = tmp_path / "ext"
+        ext.mkdir()
+        (ext / "config.json").write_text(_TRUNCATED_CONFIG, encoding="utf-8")
+        (user / "config.json").write_text(
+            json.dumps({"model": "opus", "data_dir": _bash_path(ext)}), encoding="utf-8")
+        result = _run_config_calls(
+            tmp_path,
+            bundled=json.dumps({"model": "sonnet", "other": "kept"}),
+            project=None,
+            calls="config '.model' 'haiku'\nconfig '.other' 'none'\n",
+            env_extra=env_extra,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split() == ["opus", "kept"], (
+            f"the valid user layer was lost with the broken project one: {result.stdout!r}")
+        assert "ext/config.json" in result.stderr, result.stderr
+        assert "home/.remember/config.json" not in result.stderr, result.stderr
+
+    @pytest.mark.parametrize("which_jq", ["real", "apple-shim"])
+    def test_a_non_object_project_layer_does_not_cost_the_valid_user_layer(self, tmp_path, which_jq):
+        """#1168: the project config.json holds `[]`, which is valid JSON but
+        not an object, so the reduce fails as a whole, and the user-global
+        config is valid. The fallback used to copy the bundled config over
+        everything. Only the project layer is left out, and the warning names
+        only it."""
+        if not shutil.which("jq"):
+            pytest.skip("no jq on PATH -- the jq-free merge drops one layer on its own")
+        env_extra = {}
+        if which_jq == "apple-shim":
+            shim_dir = _apple_jq_shim(tmp_path)
+            env_extra["PATH"] = str(shim_dir) + os.pathsep + os.environ["PATH"]
+        user = tmp_path / "home" / ".remember"
+        user.mkdir(parents=True)
+        ext = tmp_path / "ext"
+        ext.mkdir()
+        (ext / "config.json").write_text("[]", encoding="utf-8")
+        (user / "config.json").write_text(
+            json.dumps({"model": "opus", "data_dir": _bash_path(ext)}), encoding="utf-8")
+        result = _run_config_calls(
+            tmp_path,
+            bundled=json.dumps({"model": "sonnet", "other": "kept"}),
+            project=None,
+            calls="config '.model' 'haiku'\nconfig '.other' 'none'\n",
+            env_extra=env_extra,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split() == ["opus", "kept"], (
+            f"the valid user layer was lost with the non-object project one: {result.stdout!r}")
+        assert "ext/config.json" in result.stderr, result.stderr
+        assert "home/.remember/config.json" not in result.stderr, result.stderr
+
     @pytest.mark.parametrize("empty", [True, False], ids=["empty-is-reported", "valid-loads"])
     def test_an_empty_merged_config_is_reported(self, tmp_path, empty):
         """A 0-byte merged config used to load as "no keys", silently, and
