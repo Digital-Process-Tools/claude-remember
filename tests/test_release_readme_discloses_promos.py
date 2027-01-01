@@ -46,6 +46,13 @@ def test_release_readme_discloses_every_promo_and_the_off_switch():
     assert _undisclosed(promos, RELEASE_README.read_text(encoding="utf-8")) == []
 
 
+def test_the_off_switch_points_at_the_file_that_survives_updates():
+    """The bundled config.json is replaced on update, so an opt-out written there is lost."""
+    flat = " ".join(RELEASE_README.read_text(encoding="utf-8").split())
+    assert '{"features": {"plugin_promos": false}}' in flat
+    assert "~/.remember/config.json" in flat
+
+
 def test_control_a_readme_without_the_notice_is_reported():
     missing = _undisclosed(_promos(), "Continuous memory for your coding agent.")
     assert missing == ["claude-supertool", "claude-jit-context", "GitHub star", OFF_SWITCH]

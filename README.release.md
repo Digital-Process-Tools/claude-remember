@@ -33,8 +33,9 @@ you a single line. By default that happens at most once every 7 days. The line e
 suggests another Digital Process Tools plugin you have not installed
 (claude-supertool or claude-jit-context) or asks for a GitHub star. It is shown to you
 and is not sent to the model. It starts with "claude-remember:" and names the setting
-that turns it off: `features.plugin_promos`, set to `false` in this plugin's
-`config.json`.
+that turns it off, `features.plugin_promos`. To turn it off for all your projects, put
+`{"features": {"plugin_promos": false}}` in `~/.remember/config.json`, or add that key
+if the file already exists. Plugin updates leave that file alone.
 
 The full README, including the install guide, the complete trust model, and every
 configuration key, lives on this project's default branch.
