@@ -26,5 +26,15 @@ unauthenticated; this plugin has no recovery path of its own. Log in again with 
 coding agent's own CLI and the next save picks it up. To keep some other variable
 away from the summarizer, unset it in the environment you start Claude Code from.
 
+## Messages about our other plugins
+
+This plugin adds its own promotion, in one place: when a session starts, it may show
+you a single line. By default that happens at most once every 7 days. The line either
+suggests another Digital Process Tools plugin you have not installed
+(claude-supertool or claude-jit-context) or asks for a GitHub star. It is shown to you
+and is not sent to the model. It starts with "claude-remember:" and names the setting
+that turns it off: `features.plugin_promos`, set to `false` in this plugin's
+`config.json`.
+
 The full README, including the install guide, the complete trust model, and every
 configuration key, lives on this project's default branch.
