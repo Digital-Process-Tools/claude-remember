@@ -208,11 +208,12 @@ _set_store_root""",
             'jq -c "del($_project_del_filter)"',
             'jq -n -c "inputs | del($_project_del_filter)"',
         ),
+        # #1169 (supersedes #1162's landed merge-failure pair): branch on
+        # the per-layer jq probe exit status so an unreadable config (jq exit
+        # 2) is reported as unreadable rather than "not valid JSON" (exit 5).
+        # Failure path only; zero extra spawns.
         (
-            r"""            || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
-    fi""",
-            r"""            || : > "$_merged_cfg"
-        if [ ! -s "$_merged_cfg" ]; then
+            r"""        if [ ! -s "$_merged_cfg" ]; then
             _lmd_bad=""
             for _lmd_src in "${_jq_merge_sources[@]}"; do
                 jq -n 'inputs' "$_lmd_src" > /dev/null 2>&1 && continue
@@ -226,8 +227,33 @@ _set_store_root""",
             fi
             cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
             unset _lmd_bad _lmd_src
-        fi
-    fi""",
+        fi""",
+            r"""        if [ ! -s "$_merged_cfg" ]; then
+            _lmd_bad=""
+            _lmd_unreadable=""
+            for _lmd_src in "${_jq_merge_sources[@]}"; do
+                _lmd_rc=0
+                jq -n 'inputs' "$_lmd_src" > /dev/null 2>&1 || _lmd_rc=$?
+                [ "$_lmd_rc" -eq 0 ] && continue
+                [ "$_lmd_src" = "$_project_sanitized_tmp" ] && _lmd_src="$_project_cfg"
+                if [ "$_lmd_rc" -eq 2 ]; then
+                    _lmd_unreadable="${_lmd_unreadable:+$_lmd_unreadable, }$_lmd_src"
+                else
+                    _lmd_bad="${_lmd_bad:+$_lmd_bad, }$_lmd_src"
+                fi
+            done
+            if [ -n "$_lmd_unreadable" ]; then
+                _lmd_warn "config file(s) unreadable, so none of your settings were applied and the bundled defaults are in use: $_lmd_unreadable"
+            fi
+            if [ -n "$_lmd_bad" ]; then
+                _lmd_warn "config file(s) not valid JSON, so none of your settings were applied and the bundled defaults are in use: $_lmd_bad"
+            fi
+            if [ -z "$_lmd_unreadable" ] && [ -z "$_lmd_bad" ]; then
+                _lmd_warn "merging the config layers failed, so the bundled defaults are in use"
+            fi
+            cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
+            unset _lmd_bad _lmd_unreadable _lmd_src _lmd_rc
+        fi""",
         ),
     ],
 }

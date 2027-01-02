@@ -672,22 +672,36 @@ elif [ "${#_cfg_sources[@]}" -gt 0 ] && command -v jq >/dev/null 2>&1; then
         # copied in -- and that used to happen in silence: log.sh then reads
         # a valid bundled file, so a typo in the user-global or a trusted
         # project config was never reported anywhere. Say so, naming each
-        # layer that does not parse. The per-layer probe runs only here, on
-        # the failure path; the path that worked pays one builtin test.
+        # layer that failed. #1169: distinguish a layer jq could not open
+        # (exit 2, e.g. mode 000) from one that does not parse (exit 5), so
+        # an unreadable file is not reported as "not valid JSON". The
+        # per-layer probe runs only here, on the failure path; the path that
+        # worked pays one builtin test.
         if [ ! -s "$_merged_cfg" ]; then
             _lmd_bad=""
+            _lmd_unreadable=""
             for _lmd_src in "${_jq_merge_sources[@]}"; do
-                jq -n 'inputs' "$_lmd_src" > /dev/null 2>&1 && continue
+                _lmd_rc=0
+                jq -n 'inputs' "$_lmd_src" > /dev/null 2>&1 || _lmd_rc=$?
+                [ "$_lmd_rc" -eq 0 ] && continue
                 [ "$_lmd_src" = "$_project_sanitized_tmp" ] && _lmd_src="$_project_cfg"
-                _lmd_bad="${_lmd_bad:+$_lmd_bad, }$_lmd_src"
+                if [ "$_lmd_rc" -eq 2 ]; then
+                    _lmd_unreadable="${_lmd_unreadable:+$_lmd_unreadable, }$_lmd_src"
+                else
+                    _lmd_bad="${_lmd_bad:+$_lmd_bad, }$_lmd_src"
+                fi
             done
+            if [ -n "$_lmd_unreadable" ]; then
+                _lmd_warn "config file(s) unreadable, so none of your settings were applied and the bundled defaults are in use: $_lmd_unreadable"
+            fi
             if [ -n "$_lmd_bad" ]; then
                 _lmd_warn "config file(s) not valid JSON, so none of your settings were applied and the bundled defaults are in use: $_lmd_bad"
-            else
+            fi
+            if [ -z "$_lmd_unreadable" ] && [ -z "$_lmd_bad" ]; then
                 _lmd_warn "merging the config layers failed, so the bundled defaults are in use"
             fi
             cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
-            unset _lmd_bad _lmd_src
+            unset _lmd_bad _lmd_unreadable _lmd_src _lmd_rc
         fi
     fi
     [ -n "$_project_sanitized_tmp" ] && rm -f "$_project_sanitized_tmp"
