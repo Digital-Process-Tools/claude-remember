@@ -127,7 +127,9 @@ def _stub_wscript(tmp_path):
 def test_detach_windows_hands_wscript_empty_for_dev_null(
         tmp_path, out, pid, want_out, want_pid):
     bindir, captured = _stub_wscript(tmp_path)
-    env = _env(TMPDIR=str(tmp_path), PATH=f"{bindir}:{os.environ['PATH']}")
+    # #1149: this pins the wscript.exe route; PowerShell is the default now.
+    env = _env(TMPDIR=str(tmp_path), PATH=f"{bindir}:{os.environ['PATH']}",
+               REMEMBER_DETACH_LAUNCHER="vbs")
     r = subprocess.run(
         [BASH, "-c", f'. "{LIB}"; _remember_detach_windows "{out}" "{pid}" echo hi; echo RC=$?'],
         env=env, capture_output=True, text=True, timeout=30, check=False)
