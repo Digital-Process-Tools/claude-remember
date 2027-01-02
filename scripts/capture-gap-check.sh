@@ -784,16 +784,24 @@ _stdin_json_string_into() {
 
 _ENTRYPOINT_SNIFF_CAP=50
 _transcript_is_pluginless_sdk() {
-    local f=$1 n=0 line ep rest prefix is_dialogue dq
+    # Byte-counted, as in _stdin_json_string_into, so the bound below holds
+    # for multi-byte text too.
+    local LC_ALL=C
+    local f=$1 n=0 line head ep rest prefix is_dialogue dq
     # the double quote, as in _stdin_json_string_into
     printf -v dq '\042'
     while IFS= read -r line; do
         n=$((n + 1))
         is_dialogue=0
+        # #1172: `${line#*pattern}` is quadratic in bash, and one transcript
+        # line can be hundreds of KB, so it only ever runs on the first 4096
+        # bytes -- the bound _stdin_json_string_into applies to the same
+        # line. The whole line only gets `[[ == ]]` tests, which are linear.
+        head=${line:0:4096}
         # Expansion tests, not quoted literals in a case pattern (#898
         # round 9, a directory-scanner hold shape).
-        rest=${line#*"$dq"message"$dq"}
-        if [ "$rest" != "$line" ]; then
+        if [[ "$head" == *"$dq"message"$dq"* ]]; then
+            rest=${head#*"$dq"message"$dq"}
             # #803: real dialogue's own "message" field is always the
             # nested {role, content} OBJECT; a bookkeeping record's
             # "message" field (an error/status STRING, possibly empty,
@@ -819,10 +827,17 @@ _transcript_is_pluginless_sdk() {
             prefix=${rest%%"$dq"*}
             if [[ "$prefix" == *[!:[:space:]]* ]]; then
                 is_dialogue=1
+            elif [[ "$rest" != *"$dq"* ]] && [ "$head" != "$line" ]; then
+                # The bound fell between the key and its value (#1172).
+                is_dialogue=1
             fi
+        elif [[ "$line" == *"$dq"message"$dq"* ]]; then
+            # #1172: past the bound its shape is not read. Dialogue is the
+            # safe reading: the line is skipped, never taken as sdk.
+            is_dialogue=1
         fi
         if [ "$is_dialogue" -eq 0 ]; then
-            if [ "${line#*"$dq"entrypoint"$dq"}" != "$line" ]; then
+            if [[ "$head" == *"$dq"entrypoint"$dq"* ]]; then
                 _stdin_json_string_into ep entrypoint "$line" 2>/dev/null || return 1
                 # `[ ]` prefix test, not a `case` with a catch-all `*)`
                 # arm inside this loop (#898 round 7 -- that shape is
