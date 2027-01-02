@@ -200,38 +200,17 @@ _set_store_root""",
         ),
         # #1162: macOS 15's own /usr/bin/jq exits 0 when a file does not
         # parse. The project-layer sanitize now reads through `-n`/`inputs`
-        # so that failure exits non-zero, and an empty merge result now
-        # takes the same bundled fallback a non-zero exit does (a builtin
-        # `[ -s ]`, no spawn). Pass 2 of the config merge only; the
+        # so that failure exits non-zero. Pass 2 of the config merge only; the
         # per-tool-call fast path this guard protects is untouched.
         (
             'jq -c "del($_project_del_filter)"',
             'jq -n -c "inputs | del($_project_del_filter)"',
         ),
-        (
-            r"""            || cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
-    fi""",
-            r"""            || : > "$_merged_cfg"
-        if [ ! -s "$_merged_cfg" ]; then
-            _lmd_bad=""
-            for _lmd_src in "${_jq_merge_sources[@]}"; do
-                jq -n 'inputs' "$_lmd_src" > /dev/null 2>&1 && continue
-                [ "$_lmd_src" = "$_project_sanitized_tmp" ] && _lmd_src="$_project_cfg"
-                _lmd_bad="${_lmd_bad:+$_lmd_bad, }$_lmd_src"
-            done
-            if [ -n "$_lmd_bad" ]; then
-                _lmd_warn "config file(s) not valid JSON, so none of your settings were applied and the bundled defaults are in use: $_lmd_bad"
-            else
-                _lmd_warn "merging the config layers failed, so the bundled defaults are in use"
-            fi
-            cp "$_bundled_cfg" "$_merged_cfg" 2>/dev/null
-            unset _lmd_bad _lmd_src
-        fi
-    fi""",
-        ),
         # #1168: a failed jq merge is retried without the layers that do not
         # parse (or are not objects), instead of falling back to the bundled
-        # config for everything. Failure path only.
+        # config for everything. Failure path only. Replaces the #1162
+        # merge-failure pair on this block: old is the code on main (which
+        # already has #1162), new adds the #1168 retry.
         (
             r"""        jq -s 'reduce .[] as $x ({}; getpath([]) * $x) | with_entries(select(.key | startswith("_") | not))' "${_jq_merge_sources[@]}" > "$_merged_cfg" 2>/dev/null \
             || : > "$_merged_cfg"
